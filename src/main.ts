@@ -1,10 +1,11 @@
 import './style.css'
-import { gameView, LANES } from './engine'
-import type { Lane, Order, Owner } from './engine'
-import { board } from './ui/board'
-import { eventLog, program, scoreboard, sharedPanel } from './ui/panels'
-import { commit, createDraft, newSession, nextPlayer, reorder, restore, SAVE_KEY, serialize, step } from './ui/session'
-import type { PublicEvent } from './ui/session'
+import './city-ui/city.css'
+import { gameView } from './p2'
+import type { ViewEvent } from './p2'
+import type { Owner } from './engine/geometry'
+import { board } from './city-ui/board'
+import { logsAndZones, program, scoreboard, sharedPanel } from './city-ui/panels'
+import { commit, newSession, nextPlayer, reorder, restore, SAVE_KEY, SAVE_LIMIT, serialize, step } from './p2/session'
 
 const app = document.querySelector<HTMLElement>('#app')!
 const dialog = document.querySelector<HTMLDialogElement>('#game-dialog')!
@@ -17,9 +18,9 @@ const session = saved ? restore(saved) : undefined
 if (saved && !session) notice = 'The saved match was invalid. A new match has started.'
 let current = session ?? newSession(randomSeed())
 let viewer: Owner | undefined
-let draft: Order[] = []
+let draft: string[] = []
 let selection = ''
-let latest: PublicEvent[] = []
+let latest: ViewEvent[] = []
 
 function load() {
   try {
@@ -31,26 +32,32 @@ function load() {
 
 function save() {
   try {
-    localStorage.setItem(SAVE_KEY, serialize(current))
+    const encoded = serialize(current)
+    if (encoded.length > SAVE_LIMIT) {
+      notice = 'This match has reached the local save limit. You can keep playing in this tab.'
+      return
+    }
+    localStorage.setItem(SAVE_KEY, encoded)
   } catch {
     notice = 'Local storage is unavailable. This match will last until the page closes.'
   }
 }
 
 function render(focus?: 'phase' | HTMLButtonElement) {
-  const expanded = app.querySelector('details')?.open ?? false
+  const expanded = new Set([...app.querySelectorAll('details[open]')].map(details => details.id))
   const stackScroll = app.querySelector('.stack')?.scrollTop ?? 0
   const publicView = gameView(current.game)
   const player = nextPlayer(publicView)
   const privateHand = viewer && viewer === player ? gameView(current.game, viewer).players[viewer].hand : undefined
-  const preview = draft.find(order => order.cardId === selection)?.lane
-  app.innerHTML = `${scoreboard(publicView, Boolean(privateHand), Boolean(player))}
+  const selected = privateHand?.find(card => card.id === selection)
+  const preview = selected?.action.kind === 'SIGNAL' && selected.action.signal !== 'END' ? selected.action.signal : undefined
+  app.innerHTML = `${scoreboard(publicView, Boolean(player))}
     ${notice ? `<p class="storage-notice" role="status">${notice}</p>` : ''}
     <div class="game-grid ${privateHand ? 'programming' : ''}">
       ${board(publicView, latest, preview)}
       <div class="command-column">
         ${privateHand && viewer ? program(viewer, privateHand, draft, selection) : sharedPanel(publicView, player, latest)}
-        ${eventLog(publicView, expanded)}
+        ${logsAndZones(publicView, expanded)}
       </div>
     </div>`
 
@@ -91,10 +98,10 @@ function hidePrivate() {
 
 function confirmRestart(mode: 'new' | 'reset') {
   const isNew = mode === 'new'
-  dialogContent.innerHTML = `<h2 id="dialog-title">${isNew ? 'Start a new game?' : 'Reset this game?'}</h2>
+  dialogContent.innerHTML = `<h2 id="dialog-title">${isNew ? 'Start a new P2 game?' : 'Reset this game?'}</h2>
     <p class="muted">${isNew ? 'Replace the current match with a fresh shuffle.' : 'Return to turn one with the same starting shuffle.'} Current progress will be cleared.</p>
     <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button>
-    <button class="primary" value="${mode}">${isNew ? 'New Game' : 'Reset game'}</button></div>`
+    <button class="primary" value="${mode}">${isNew ? 'New P2 Game' : 'Reset game'}</button></div>`
   dialog.returnValue = ''
   dialog.showModal()
 }
@@ -104,6 +111,7 @@ dialog.addEventListener('close', () => {
   current = newSession(dialog.returnValue === 'new' ? randomSeed() : current.game.seed)
   hidePrivate()
   latest = []
+  notice = ''
   save()
   render('phase')
 })
@@ -117,11 +125,11 @@ document.addEventListener('click', event => {
   if (action === 'rules') {
     dialogContent.innerHTML = `<h2 id="dialog-title">How to play</h2>
       <ol class="rules-list">
-        <li>Program your hand top to bottom. Cards after END remain secret. Resources refresh each turn.</li>
-        <li>Deploy units and use Move Actions by choosing a lane. A Move Action targets the frontmost friendly unit in that lane.</li>
-        <li>Once both stacks are sealed, reveal paired beats. Then revealed Signals advance units in paired lane waves.</li>
-        <li>Land follows the snake. Sea shifts North then forward. Air sweeps North and returns before landing two rows forward.</li>
-        <li>An auto-move from the enemy Wall scores a breach. Lead with at least two breaches at turn end to win. Turn 12 breaks ties by surviving Power.</li>
+        <li>Place lane Signals above the Actions they target. The selected lane stays active until the next Signal. Draw Card is global. END keeps the remaining stack secret.</li>
+        <li>Each intact City and Oil Rig produces one Resource at turn start. Oil Rigs protect the City below them and begin producing next turn.</li>
+        <li>After orders, all Troops automatically activate in paired ranks. From the enemy terminal cell a Troop attacks the top layer of its lane once per activation.</li>
+        <li>During orders, only a Push into the terminal cell or a Land Command SOUTH into or at terminal can attack a City slot.</li>
+        <li>Destroy all three enemy Cities to win. Opposing attacks on both exposed last Cities in one pair destroy both attackers and save both Cities.</li>
       </ol>
       <button class="primary" value="close" autofocus>Close</button>`
     dialog.returnValue = ''
@@ -135,8 +143,10 @@ document.addEventListener('click', event => {
   if (action === 'unlock') {
     viewer = nextPlayer(gameView(current.game))
     if (!viewer) return
-    draft = createDraft(gameView(current.game, viewer).players[viewer].hand ?? [])
-    selection = draft[1]?.cardId ?? ''
+    const hand = gameView(current.game, viewer).players[viewer].hand ?? []
+    const end = hand.find(card => card.name === 'END')
+    draft = [...(end ? [end] : []), ...hand.filter(card => card !== end)].map(card => card.id)
+    selection = draft[1] ?? ''
     render('phase')
     return
   }
@@ -149,21 +159,14 @@ document.addEventListener('click', event => {
     return
   }
   if (!viewer) return
-  const index = draft.findIndex(order => order.cardId === selection)
-  if (action === 'select' && draft.some(order => order.cardId === value)) selection = value!
+  const index = draft.indexOf(selection)
+  if (action === 'select' && value && draft.includes(value)) selection = value
   if (action === 'up') draft = reorder(draft, index, index - 1)
   if (action === 'down') draft = reorder(draft, index, index + 1)
   const hand = gameView(current.game, viewer).players[viewer].hand ?? []
-  const end = hand.find(card => card.definition.kind === 'SIGNAL' && card.definition.signal === 'END')?.id
-  const endIndex = draft.findIndex(order => order.cardId === end)
+  const end = hand.find(card => card.name === 'END')?.id
+  const endIndex = end ? draft.indexOf(end) : -1
   if (action === 'queue' && index > endIndex) draft = reorder(draft, index, endIndex)
-  if (action === 'lane' && LANES.includes(Number(value) as Lane)) {
-    draft = draft.map((order, i) => i === index ? { ...order, lane: Number(value) as Lane } : order)
-  }
-  if (action === 'reserve') {
-    const costed = new Set(hand.filter(card => card.definition.kind !== 'SIGNAL').map(card => card.id))
-    draft = draft.map((order, i) => i > endIndex && !order.lane && costed.has(order.cardId) ? { ...order, lane: 1 } : order)
-  }
   if (action === 'commit') {
     current = commit(current, viewer, draft)
     hidePrivate()
@@ -186,16 +189,4 @@ document.addEventListener('visibilitychange', () => {
 })
 
 if (!session) save()
-// A resumed public step can be advanced immediately. Entering a private hand always requires a handoff.
-if (session && !nextPlayer(gameView(current.game))) {
-  const log = gameView(current.game).log
-  let lastStep = log.length - 1
-  while (lastStep >= 0 && log[lastStep].type !== 'WAVE' && log[lastStep].type !== 'REVEAL') lastStep--
-  const event = log[lastStep]?.turn === current.game.turn ? log[lastStep] : undefined
-  if (event?.type === 'WAVE') latest = log.slice(lastStep)
-  if (event?.type === 'REVEAL') {
-    const first = log.findIndex(item => item.type === 'REVEAL' && item.turn === event.turn && item.beat === event.beat)
-    latest = log.slice(first)
-  }
-}
 render()
