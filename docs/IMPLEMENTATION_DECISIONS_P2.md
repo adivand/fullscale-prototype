@@ -1,0 +1,17 @@
+# P2.0 implementation decisions
+
+The test-only choices below apply to City Siege. The rule identifiers refer to [P2.0 Test Rules](TEST_RULES_P2.md).
+
+| Rules | Prototype implementation |
+| --- | --- |
+| BRD-03, CITY-01 | A defending owner constructs in their own disconnected lane slot. Infrastructure stacks on top and remains valid on a destroyed City slot. |
+| CARD-03/04, ECO-03 | Illegal or unaffordable Actions stay in hand for zero Cost. Accepted Actions go to Staging even if placement or movement fails after acceptance. TW counters already at zero recover at turn start before positive counters decrement. Return turn is play turn plus TW plus one. |
+| SET-02/03/04 | Use the specified Infantry, Patrol Boat, Aircraft and NORTH/SOUTH placeholders, the ten-card seeded supply and the one-then-two automatic draws. Draw Card pays on an empty pile. Each generated Asset has a stable ID based on its owner-specific source Action ID and activation turn. A source Action plays at most once per turn. |
+| ECO-02 | Snapshot production after recovery and draws at turn start. Current funds expire at cleanup, and newly constructed Rigs contribute the following turn. |
+| TURN-02/03/05 | Signals are notes preceding the next actual play. The latest lane Signal selects subsequent lane-dependent Actions, while Draw Card is global. END stops that player's stream. Validate both actual plays against the same pre-beat state. Accepted Construct and Draw Card effects apply before movement and resulting City attacks, so newly constructed Infrastructure can shield its slot in that beat. |
+| MOVE-02/03/04/05 | Land SOUTH advances one route step and attacks at or upon reaching terminal. Land NORTH retreats. Sea and Air shift along fixed x by one and two respectively and preserve y. Deploy contacts at index 1. An accepted blocked Deploy's token is recorded as blocked without an on-board placement or destruction. |
+| AUTO-01/04, COM-02/03/04 | Freeze Troop identities at Resolution start and pair ranks by route progress, lane, then permanent token ID. Each rank reads the current positions. Resolve contact at final destinations and direct swaps. A Push advances each ally one snake index and stops at terminal. A blocked mover retains its origin, which also blocks a dependent arrival. A newly terminal Push and a surviving terminal move can each generate an attack, deduplicated by Troop for that event. Land uses the last snake cell, while Sea/Air use the enemy-facing row for automatic attacks. |
+| WIN-01/02/03, OPEN-06 | One hit removes the exposed layer. Empty slots produce no points, and there is no turn cap or City revival. Pair opposing attacks on the two exposed last Cities using a common snapshot. Larger same-side attack groups remain a deferred design case. Such groups are logged and processed in stable token-ID order through the first defeat, with one layer per resolved attack. |
+| STATE-03, MIG-01 | The main route serves P2. P1 remains available at `p1.html` and keeps its engine, fixtures and own save. P2 stores a versioned seed and command stream under `fullscale.p2.session` with a 1 MB encoded replay limit. Reload restores committed progress and returns private drafts to handoff. |
+
+P2-TEST-01 through P2-TEST-33 run in Vitest. Playwright tests P2-TEST-34, replays a seeded mutual final defense for P2-TEST-30 on the public screen, and tests P2-TEST-33 save isolation on the iPhone 14 viewport.

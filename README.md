@@ -1,8 +1,8 @@
-# FULLSCALE — Prototype
+# FULLSCALE — City Siege
 
-FULLSCALE P1.0 is a two-player hot-seat strategy game. West and East take turns programming private orders on the same device, then watch the simultaneous reveals and lane waves together.
+FULLSCALE P2.0 is a two-player hot-seat strategy game. Program Actions privately on the same device, then reveal paired plays and resolve Troop activations together. Destroy all three enemy Cities to win.
 
-The authoritative specification is [P1.0 Test Rules](docs/TEST_RULES.md). The [implementation decisions](docs/IMPLEMENTATION_DECISIONS.md) document how conflicting or underspecified edge cases resolve.
+See the [P2.0 Test Rules](docs/TEST_RULES_P2.md) and [prototype decisions](docs/IMPLEMENTATION_DECISIONS_P2.md). The original [P1.0 Test Rules](docs/TEST_RULES.md) and the P1 game at `/fullscale-prototype/p1.html` remain available.
 
 ## Run locally
 
@@ -13,9 +13,9 @@ npm ci
 npm run dev
 ```
 
-Open the `/fullscale-prototype/` URL shown by Vite. Select cards by tapping, assign lanes, and reorder the stack with Up, Down, or Before END. END starts at the top so revealing anything takes an explicit order change. The reserve shortcut sets L1 only for unassigned cards below END.
+Open the `/fullscale-prototype/` route printed by Vite. Move a lane Signal above the Actions it should target. The latest Signal stays active until the next Signal. Cards below END remain hidden. Each player commits their full stack before the shared reveal.
 
-The browser saves committed orders and completed steps locally. Reloading during programming returns to the private handoff and clears the uncommitted draft. Hidden cards are kept out of shared screens. Device users with developer tools can access the local save. **Reset** restarts the same shuffle. **New Game** starts a fresh shuffle. Both ask for confirmation before replacing progress.
+P2 saves committed progress in its own browser storage key. Reloading during programming returns to handoff and discards the uncommitted draft. **Reset** restarts the same shuffle. **New P2 Game** generates a fresh shuffle.
 
 ## Verify
 
@@ -27,14 +27,7 @@ npx playwright install --with-deps chromium webkit
 npm run test:browser
 ```
 
-Browser tests serve the production build and use iPhone 14 viewport profiles for Chromium and WebKit. To use a system Chromium, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` and select `--project=chromium-iphone14`.
-
-## Engine entry points
-
-- `createGame(seed)` creates the initial state with seeded draws.
-- `commitOrders(state, owner, orders)` commits a full hand in top-to-bottom order, with lane choices represented as `1`, `2`, or `3`.
-- `advance(state)` advances one reveal beat, lane wave, or cleanup and returns a new state.
-- `gameView(state, viewer)` returns a player-facing projection. Omit the viewer on shared handoff screens.
+Browser tests run the production build using iPhone 14 viewport profiles for Chromium and WebKit. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` and select `--project=chromium-iphone14` to use system Chromium.
 
 ## License
 

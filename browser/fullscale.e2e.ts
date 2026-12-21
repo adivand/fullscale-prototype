@@ -26,7 +26,7 @@ async function act(page: Page, name: string | RegExp) {
 test('iPhone portrait programs private stacks, reveals both orders, and resolves a lane wave', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto('./')
+  await page.goto('./p1.html')
   await pass(page, 'West')
 
   await expect(page.getByRole('button', { name: 'Commit orders' })).toBeDisabled()
@@ -84,7 +84,7 @@ test('iPhone portrait programs private stacks, reveals both orders, and resolves
 })
 
 test('board and controls fit iPhone portrait, tablet and desktop widths', async ({ page }) => {
-  await page.goto('./')
+  await page.goto('./p1.html')
   const grid = page.locator('.board')
   await expect(grid.locator('.cell')).toHaveCount(48)
   await expect(grid.locator('.barrier')).toHaveCount(21)
@@ -115,7 +115,7 @@ test('board and controls fit iPhone portrait, tablet and desktop widths', async 
 })
 
 test('a complete 12-turn match reaches game over and can be safely restarted', async ({ page }) => {
-  await page.goto('./')
+  await page.goto('./p1.html')
   const initialSeed = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!).seed, key)
   for (let turn = 1; turn <= 12; turn++) {
     await pass(page, 'West')
@@ -146,7 +146,7 @@ test('a complete 12-turn match reaches game over and can be safely restarted', a
 })
 
 test('invalid local saves fall back to a fresh private handoff', async ({ page }) => {
-  await page.goto('./')
+  await page.goto('./p1.html')
   await page.evaluate(key => localStorage.setItem(key, '{invalid'), key)
   await page.reload()
   await expect(heading(page)).toHaveText('Pass to West')
@@ -155,7 +155,7 @@ test('invalid local saves fall back to a fresh private handoff', async ({ page }
 })
 
 test('shows a simultaneous Clash, removes both units, and records combat in the log', async ({ page }) => {
-  await page.goto('./')
+  await page.goto('./p1.html')
   for (let turn = 1; turn <= 3; turn++) {
     for (const owner of ['West', 'East'] as const) {
       await pass(page, owner)
