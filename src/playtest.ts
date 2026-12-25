@@ -128,7 +128,12 @@ function displayed() {
   return { session, game, view, index, replaying, events: view.log.slice(visible(from), visible(to)) }
 }
 
-function render(focus?: 'phase' | HTMLButtonElement) {
+function render(focus?: 'phase' | 'autoplay' | HTMLButtonElement) {
+  const viewport = focus === 'autoplay' ? { x: window.scrollX, y: window.scrollY } : undefined
+  const oldBoard = viewport && app.querySelector('.board-wrap')?.getBoundingClientRect()
+  // On narrow screens the changing reveal panel can move the board vertically.
+  const boardTop = viewport && oldBoard && viewport.y > 0 && oldBoard.bottom > 0 && oldBoard.top < window.innerHeight ?
+    oldBoard.top : undefined
   const expanded = new Set([...app.querySelectorAll('details[open]')].map(details => details.id))
   const stackScroll = app.querySelector('.stack')?.scrollTop ?? 0
   const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined
@@ -188,17 +193,23 @@ function render(focus?: 'phase' | HTMLButtonElement) {
     app.querySelector<HTMLElement>('#phase-title')?.focus({ preventScroll: true })
     if (app.getBoundingClientRect().top < 0) app.scrollIntoView({ block: 'start' })
   } else {
-    const original = focus ?? active
+    const original = focus === 'autoplay' ? active : focus ?? active
     if (original) {
       const equivalent = [...app.querySelectorAll<HTMLButtonElement>('button[data-action]')].find(button =>
         !button.disabled && button.dataset.action === original.dataset.action && button.dataset.value === original.dataset.value)
       equivalent?.focus({ preventScroll: true })
     }
-    if (focus && ['up', 'down', 'queue'].includes(focus.dataset.action ?? '')) {
+    if (focus instanceof HTMLButtonElement && ['up', 'down', 'queue'].includes(focus.dataset.action ?? '')) {
       app.querySelector('.order-card[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
     }
   }
-  if (focus === 'phase' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) animatePaths(events)
+  if (viewport) {
+    const newBoard = app.querySelector('.board-wrap')?.getBoundingClientRect()
+    // Preserve the player's current reading position; anchor a visible board across rerenders.
+    window.scrollTo(viewport.x, boardTop !== undefined && newBoard ?
+      window.scrollY + newBoard.top - boardTop : viewport.y)
+  }
+  if ((focus === 'phase' || focus === 'autoplay') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) animatePaths(events)
 }
 
 function animatePaths(events: ViewEvent[]) {
@@ -239,12 +250,12 @@ function turnPlayback() {
   if (!playing) return
   playbackTimer = window.setTimeout(() => {
     if (sync()) return
-    nextBeat()
+    nextBeat(true)
     if (playing) turnPlayback()
   }, 850 / speed)
 }
 
-function nextBeat() {
+function nextBeat(autoplay = false) {
   const session = screen === 'replay' ? inspected : current
   if (!session) return
   const last = session.frames.length - 1
@@ -260,7 +271,7 @@ function nextBeat() {
     if (nextPlayer(current.game) || current.game.result) stopPlayback()
   } else stopPlayback()
   troopSelection = ''
-  render('phase')
+  render(autoplay ? 'autoplay' : 'phase')
 }
 
 function goToTurn(offset: number, direct?: number) {
