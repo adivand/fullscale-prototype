@@ -2,14 +2,14 @@ type Drop = (id: string, index: number) => void
 
 export function enableReordering(root: HTMLElement, drop: Drop) {
   let drag: { handle: HTMLElement; stack: HTMLElement; rows: HTMLElement[]; id: string;
-    pointer: number; y: number; start: number; destination: number; frame: number; moving: boolean } | undefined
+    input: 'pointer' | 'touch'; pointer: number; y: number; start: number; destination: number; frame: number; moving: boolean } | undefined
 
   function cancel() {
     if (!drag) return
-    const { handle, frame, rows, stack, pointer } = drag
+    const { handle, frame, rows, stack, pointer, input } = drag
     drag = undefined
     cancelAnimationFrame(frame)
-    if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer)
+    if (input === 'pointer' && handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer)
     stack.classList.remove('is-dragging')
     for (const row of rows) row.classList.remove('insert-before', 'insert-after', 'drag-source')
   }
@@ -34,36 +34,79 @@ export function enableReordering(root: HTMLElement, drop: Drop) {
     drag.frame = requestAnimationFrame(update)
   }
 
-  root.addEventListener('pointerdown', event => {
+  function start(event: Event, input: 'pointer' | 'touch', pointer: number, y: number) {
     const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-drag]')
     const stack = handle?.closest<HTMLElement>('.stack')
-    if (!handle || !stack || drag || event.button !== 0 || !event.isPrimary) return
+    if (!handle || !stack || drag) return
     event.preventDefault()
     const rows = [...stack.querySelectorAll<HTMLElement>('[data-card-row]')]
     const id = handle.dataset.drag!
-    drag = { handle, stack, rows, id, pointer: event.pointerId, y: event.clientY,
-      start: event.clientY, destination: rows.findIndex(row => row.dataset.cardRow === id), frame: 0, moving: false }
-    handle.setPointerCapture(event.pointerId)
-  })
-  root.addEventListener('pointermove', event => {
-    if (!drag || drag.pointer !== event.pointerId) return
-    drag.y = event.clientY
+    drag = { handle, stack, rows, id, input, pointer, y, start: y,
+      destination: rows.findIndex(row => row.dataset.cardRow === id), frame: 0, moving: false }
+    if (input === 'pointer') handle.setPointerCapture(pointer)
+  }
+
+  function move(y: number) {
+    if (!drag) return
+    drag.y = y
     if (drag.moving || Math.abs(drag.y - drag.start) < 5) return
     drag.moving = true
     drag.stack.classList.add('is-dragging')
     drag.handle.closest('[data-card-row]')?.classList.add('drag-source')
     update()
+  }
+
+  function finish(x: number, y: number) {
+    if (!drag) return
+    const bounds = drag.stack.getBoundingClientRect()
+    const { id, destination, moving } = drag
+    cancel()
+    if (moving && x >= bounds.left - 20 && x <= bounds.right + 20 &&
+        y >= bounds.top - 30 && y <= bounds.bottom + 30) drop(id, destination)
+  }
+
+  root.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch' && event.button === 0 && event.isPrimary) {
+      start(event, 'pointer', event.pointerId, event.clientY)
+    }
+  })
+  root.addEventListener('pointermove', event => {
+    if (drag?.input === 'pointer' && drag.pointer === event.pointerId) move(event.clientY)
   })
   root.addEventListener('pointerup', event => {
-    if (!drag || drag.pointer !== event.pointerId) return
-    const { id, destination, moving } = drag
-    const rootBounds = drag.stack.getBoundingClientRect()
-    cancel()
-    if (moving && event.clientX >= rootBounds.left - 20 && event.clientX <= rootBounds.right + 20 &&
-        event.clientY >= rootBounds.top - 30 && event.clientY <= rootBounds.bottom + 30) drop(id, destination)
+    if (drag?.input === 'pointer' && drag.pointer === event.pointerId) finish(event.clientX, event.clientY)
   })
-  root.addEventListener('pointercancel', cancel)
-  root.addEventListener('lostpointercapture', cancel)
+  const cancelPointer = (event: PointerEvent) => {
+    if (drag?.input === 'pointer' && drag.pointer === event.pointerId) cancel()
+  }
+  root.addEventListener('pointercancel', cancelPointer)
+  root.addEventListener('lostpointercapture', cancelPointer)
+
+  function draggedTouch(event: TouchEvent) {
+    if (drag?.input === 'touch') return Array.from(event.changedTouches).find(touch => touch.identifier === drag?.pointer)
+  }
+
+  root.addEventListener('touchstart', event => {
+    if (event.touches.length !== 1) {
+      if (drag?.input === 'touch') cancel()
+      return
+    }
+    const touch = event.changedTouches[0]
+    start(event, 'touch', touch.identifier, touch.clientY)
+  }, { passive: false })
+  root.addEventListener('touchmove', event => {
+    const touch = draggedTouch(event)
+    if (!touch) return
+    event.preventDefault()
+    move(touch.clientY)
+  }, { passive: false })
+  root.addEventListener('touchend', event => {
+    const touch = draggedTouch(event)
+    if (touch) finish(touch.clientX, touch.clientY)
+  })
+  root.addEventListener('touchcancel', event => {
+    if (draggedTouch(event)) cancel()
+  })
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') cancel()
   })

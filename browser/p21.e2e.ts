@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import type { Page, TestInfo } from '@playwright/test'
+import type { Locator, Page, TestInfo } from '@playwright/test'
 import { SAVE_KEY, serialize } from '../src/p21/session'
 import { siege21 } from '../tests/p21-fixtures'
 
@@ -10,6 +10,16 @@ const stack = (page: Page) => page.getByRole('list', { name: 'Order stack' })
 const control = (page: Page, action: string) => page.locator(`#app [data-action="${action}"]`).first()
 const board = (page: Page) => page.locator('.board-wrap')
 const header = (page: Page, action: string) => page.locator(`.masthead [data-action="${action}"]`)
+
+// Playwright WebKit exposes native taps but no multi-step mobile touch driver.
+function webkitTouch(target: Locator, type: string, x: number, y: number) {
+  return target.evaluate((element, gesture) => {
+    const point = new Touch({ identifier: 1, target: element, clientX: gesture.x, clientY: gesture.y })
+    const active = gesture.type === 'touchstart' || gesture.type === 'touchmove'
+    return element.dispatchEvent(new TouchEvent(gesture.type, { bubbles: true, cancelable: true,
+      touches: active ? [point] : [], targetTouches: active ? [point] : [], changedTouches: [point] }))
+  }, { type, x, y })
+}
 
 async function shot(page: Page, info: TestInfo, name: string, region?: string) {
   const directory = process.env.FULLSCALE_SCREENSHOTS
@@ -74,6 +84,11 @@ test('private drafts, orientation, overplaying, drag, undo locks and historical 
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: sx, y: first.y + 4 }] })
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await cdp.detach()
+  } else if (info.project.name === 'webkit-iphone14') {
+    expect(await webkitTouch(from, 'touchstart', sx, sy)).toBe(false)
+    expect(await webkitTouch(from, 'touchmove', sx, first.y + 4)).toBe(false)
+    await expect(stack(page).locator('.insert-before')).toHaveCount(1)
+    await webkitTouch(from, 'touchend', sx, first.y + 4)
   } else {
     await page.mouse.move(sx, sy)
     await page.mouse.down()
@@ -280,6 +295,14 @@ test('card body scrolling and cancelled drag leave the draft intact', async ({ p
     }
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await cdp.detach()
+  } else if (info.project.name === 'webkit-iphone14') {
+    const card = stack(page).getByTestId('signal-lane-1')
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + 80
+    expect(await webkitTouch(card, 'touchstart', x, y)).toBe(true)
+    expect(await webkitTouch(card, 'touchmove', x, y - 40)).toBe(true)
+    await stack(page).evaluate(element => { element.scrollTop = 120 })
+    await webkitTouch(card, 'touchend', x, y - 40)
   } else {
     await stack(page).hover()
     await page.mouse.wheel(0, 120)
@@ -291,12 +314,20 @@ test('card body scrolling and cancelled drag leave the draft intact', async ({ p
   await handle.scrollIntoViewIfNeeded()
   const source = await handle.boundingBox()
   if (!source) throw new Error('The drag handle is not visible')
-  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(source.x + source.width / 2, source.y - 12, { steps: 4 })
-  await expect(stack(page).locator('.insert-before, .insert-after')).toHaveCount(1)
-  await page.keyboard.press('Escape')
-  await page.mouse.up()
+  const x = source.x + source.width / 2
+  if (info.project.name === 'webkit-iphone14') {
+    await webkitTouch(handle, 'touchstart', x, source.y + source.height / 2)
+    await webkitTouch(handle, 'touchmove', x, source.y - 12)
+    await expect(stack(page).locator('.insert-before, .insert-after')).toHaveCount(1)
+    await webkitTouch(handle, 'touchcancel', x, source.y - 12)
+  } else {
+    await page.mouse.move(x, source.y + source.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x, source.y - 12, { steps: 4 })
+    await expect(stack(page).locator('.insert-before, .insert-after')).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+  }
   await expect(stack(page).locator('.insert-before, .insert-after')).toHaveCount(0)
   expect(await stackIds(page)).toEqual(before)
 })
