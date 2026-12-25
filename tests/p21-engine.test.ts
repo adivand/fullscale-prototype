@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { cellKey, LANES, OWNERS, pathStep, route } from '../src/engine/geometry'
+import { cellKey, HEIGHT, LANES, OWNERS, pathStep, route } from '../src/engine/geometry'
 import type { Cell, Military, Owner } from '../src/engine/geometry'
 import { advance, analyzeProgram, autoMovement, commandDestination, commitOrders, createGame, prepare, slotKey } from '../src/p21'
 import type { Game } from '../src/p21'
 import { resolveContact, terminal } from '../src/p21/combat'
 import type { Move } from '../src/p21/combat'
+import { boardTroops, opponent } from '../src/p21/state'
 import { ACTIONS, OPENING, SUPPLY } from '../src/p21/cards'
 import type { Troop } from '../src/p21/cards'
 
@@ -315,4 +316,52 @@ describe('P2.1 placement and City-stack simultaneity', () => {
     expect(game.citySlots[slotKey('WEST', 1)]).toEqual(westExposed ? [] : ['WEST-CITY-1'])
     expect(game.result).toBe(westExposed ? 'EAST' : null)
   })
+})
+
+it('mirrors a multi-turn engagement state for state with the same owner-swapped initial inventories', () => {
+  let game = createGame(52)
+  let mirror = createGame(52)
+  const mirroredId = (id: string) => id.startsWith('WEST') ?
+    id.replace('WEST', 'EAST') : id.replace('EAST', 'WEST')
+  for (const owner of OWNERS) {
+    const player = game.players[owner]
+    const next = ['Aircraft Deploy', 'Patrol Boat Deploy'].map(name =>
+      player.drawPile.find(id => game.cardRegistry[id].name === name)!)
+    player.drawPile = [...next, ...player.drawPile.filter(id => !next.includes(id))]
+    mirror.players[opponent(owner)].drawPile = player.drawPile.map(mirroredId)
+  }
+  function compare() {
+    for (const owner of OWNERS) {
+      const left = game.players[owner]
+      const right = mirror.players[opponent(owner)]
+      expect(right.resources).toBe(left.resources)
+      expect(right.hand).toEqual(left.hand.map(mirroredId))
+      expect(right.drawPile).toEqual(left.drawPile.map(mirroredId))
+      expect(right.ooc.map(row => row.tokenId).sort()).toEqual(left.ooc.map(row => mirroredId(row.tokenId)).sort())
+      const occupied = boardTroops(game).filter(({ token }) => token.owner === owner)
+      for (const { cell, token } of occupied) {
+        expect(mirror.board[cellKey({ x: cell.x, y: HEIGHT + 1 - cell.y })]).toBe(mirroredId(token.id))
+      }
+      for (const lane of LANES) {
+        expect(mirror.citySlots[slotKey(opponent(owner), lane)]).toEqual(game.citySlots[slotKey(owner, lane)].map(mirroredId))
+      }
+    }
+    expect(Object.keys(mirror.board)).toHaveLength(Object.keys(game.board).length)
+    expect(mirror.result).toBe(game.result ? opponent(game.result) : null)
+  }
+  for (let turn = 1; turn <= 9 && !game.result; turn++) {
+    const west = turn === 1 ? ['L1', 'Oil Rig', 'Draw Card', 'END'] :
+      turn === 2 ? ['L2', 'Aircraft Deploy', 'Draw Card', 'END'] :
+      turn === 3 ? ['L1', 'Patrol Boat Deploy', 'L3', 'Infantry Deploy', 'END'] : ['END']
+    const east = turn === 1 ? ['L3', 'Infantry Deploy', 'Draw Card', 'END'] :
+      turn === 2 ? ['L2', 'Aircraft Deploy', 'END'] :
+      turn === 3 ? ['L1', 'Infantry Deploy', 'Oil Rig', 'END'] : ['END']
+    game = start(game, west, east)
+    mirror = start(mirror, east, west)
+    while (game.turn === turn && !game.result) {
+      game = advance(game)
+      mirror = advance(mirror)
+      compare()
+    }
+  }
 })
