@@ -14,10 +14,15 @@ const header = (page: Page, action: string) => page.locator(`.masthead [data-act
 // Playwright WebKit exposes native taps but no multi-step mobile touch driver.
 function webkitTouch(target: Locator, type: string, x: number, y: number) {
   return target.evaluate((element, gesture) => {
-    const point = new Touch({ identifier: 1, target: element, clientX: gesture.x, clientY: gesture.y })
+    const point = { identifier: 1, target: element, clientX: gesture.x, clientY: gesture.y }
     const active = gesture.type === 'touchstart' || gesture.type === 'touchmove'
-    return element.dispatchEvent(new TouchEvent(gesture.type, { bubbles: true, cancelable: true,
-      touches: active ? [point] : [], targetTouches: active ? [point] : [], changedTouches: [point] }))
+    const event = new Event(gesture.type, { bubbles: true, cancelable: true })
+    Object.defineProperties(event, {
+      touches: { value: active ? [point] : [] },
+      targetTouches: { value: active ? [point] : [] },
+      changedTouches: { value: [point] },
+    })
+    return element.dispatchEvent(event)
   }, { type, x, y })
 }
 
