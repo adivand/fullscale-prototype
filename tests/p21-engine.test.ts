@@ -48,7 +48,7 @@ describe('P2.1 economy and programming', () => {
   })
 
   it('draws just one, pays even when empty, and returns Draw Card and Oil Rig on the next turn', () => {
-    let game = start(createGame(42), ['L1', 'Draw Card', 'Oil Rig Construct', 'END'])
+    let game = start(createGame(42), ['L1', 'Draw Card', 'Oil Rig', 'END'])
     const { committedOrders, drawPile } = game.players.WEST
     const drawn = drawPile[0]
     game = advance(game)
@@ -96,7 +96,7 @@ describe('P2.1 economy and programming', () => {
   it('accepts overplaying, rejects the costly middle Action for free, and plays a cheaper later Action', () => {
     const game = createGame(42)
     game.players.WEST.resources = 2
-    const names = ['L1', 'Infantry Deploy', 'Oil Rig Construct', 'Draw Card', 'END']
+    const names = ['L1', 'Infantry Deploy', 'Oil Rig', 'Draw Card', 'END']
     const draft = orders(game, 'WEST', names)
     const estimate = analyzeProgram(draft.map(id => game.cardRegistry[id]), 2)
     expect(estimate).toMatchObject({ estimate: 4, over: 2, firstUnaffordable: 'WEST-A6' })
@@ -238,5 +238,81 @@ describe('P2.1 simultaneous combat and terminal rows', () => {
       { tokenId: 'displaced' }, { tokenId: 'displaced' },
     ])
     expect(activated.eventLog.filter(event => event.type === 'ACTIVATE').map(event => event.tokenId)).toEqual(['moving', 'displaced'])
+  })
+})
+
+describe('P2.1 placement and City-stack simultaneity', () => {
+  it.each([true, false])('compares printed Power in a direct swap regardless of submission order (%s)', reversed => {
+    const game = createGame(1)
+    const a = position(2, 4), b = position(3, 4)
+    addTroop(game, 'WEST', 'west-unit', a, 'SEA', 2)
+    addTroop(game, 'EAST', 'east-unit', b, 'SEA', 3)
+    const moves = [move('west-unit', a, b), move('east-unit', b, a)]
+    resolveContact(game, reversed ? moves.reverse() : moves)
+    expect(game.board).toEqual({ [cellKey(a)]: 'east-unit' })
+    expect(game.eventLog.find(event => event.type === 'CLASH')).toMatchObject({ powers: [3, 2], destroyed: ['west-unit'] })
+    expect(game.eventLog.some(event => event.type === 'SURPRISE')).toBe(false)
+  })
+
+  it('cancels equally viable Push chains competing for the same empty cell regardless of input order', () => {
+    const game = createGame(1)
+    const path = route('WEST', 2)
+    const a = position(2, 3), b = position(5, 4)
+    addTroop(game, 'WEST', 'west-mover', a, 'AIR', 3)
+    addTroop(game, 'EAST', 'east-mover', b, 'AIR', 3)
+    addTroop(game, 'WEST', 'west-ally', path[5], 'LAND', 2)
+    addTroop(game, 'EAST', 'east-ally', path[7], 'LAND', 2)
+    const moves = [move('west-mover', a, path[5]), move('east-mover', b, path[7])]
+    const single = moves.map(intent => {
+      const snapshot = structuredClone(game)
+      resolveContact(snapshot, [intent])
+      return snapshot.board[cellKey(path[6])]
+    })
+    expect(single).toEqual(['west-ally', 'east-ally'])
+    const reverse = structuredClone(game)
+    const original = { ...game.board }
+    resolveContact(reverse, [...moves].reverse())
+    resolveContact(game, moves)
+    expect(game).toEqual(reverse)
+    expect(game.board).toEqual(original)
+    expect(game.eventLog.filter(event => event.type === 'BLOCKED')).toHaveLength(2)
+  })
+
+  it.each(OWNERS)('rotates home and away terminal tests for %s, with no City hit after a tie Clash', owner => {
+    const defender = owner === 'WEST' ? 'EAST' : 'WEST'
+    const game = createGame(0)
+    const path = route(owner, 1)
+    const origin = path[13]
+    const contact = path[14]
+    const oppositeOrigin = path[15]
+    addTroop(game, owner, 'primary', origin, 'LAND', 2)
+    addTroop(game, defender, 'opposing', oppositeOrigin, 'LAND', 2)
+    resolveContact(game, [{ ...move('primary', origin, contact), terminalAttack: true }, move('opposing', oppositeOrigin, contact)])
+    expect(game.board).toEqual({})
+    expect(game.eventLog.filter(event => event.type === 'CITY_ATTACK')).toHaveLength(0)
+    expect(game.citySlots[slotKey(defender, 1)]).toHaveLength(1)
+  })
+
+  it.each([false, true])('handles simultaneous layered final stacks without assigning side priority (West exposed %s)', westExposed => {
+    const game = createGame(0)
+    const attacks = OWNERS.flatMap(owner => {
+      game.players[owner].intactCityIds = [`${owner}-CITY-1`]
+      for (const lane of [2, 3] as const) game.citySlots[slotKey(owner, lane)] = []
+      if (owner === 'EAST' || !westExposed) {
+        const rig = `${owner}-rig`
+        game.tokenRegistry[rig] = { id: rig, owner, kind: 'INFRASTRUCTURE', name: 'Oil Rig', production: 1 }
+        game.citySlots[slotKey(owner, 1)].push(rig)
+      }
+      return route(owner, 1).slice(-2).map((cell, index) => {
+        const token = addTroop(game, owner, `${owner}-${index}`, cell, 'LAND', 2)
+        return { tokenId: token.id, cell }
+      })
+    })
+    resolveContact(game, [], attacks)
+    expect(game.eventLog.filter(event => event.type === 'MUTUAL_FINAL_DEFENSE')).toHaveLength(0)
+    expect(game.eventLog.filter(event => event.type === 'ATTACK_DEFERRED')).toHaveLength(westExposed ? 1 : 2)
+    expect(game.citySlots[slotKey('EAST', 1)]).toEqual(['EAST-CITY-1'])
+    expect(game.citySlots[slotKey('WEST', 1)]).toEqual(westExposed ? [] : ['WEST-CITY-1'])
+    expect(game.result).toBe(westExposed ? 'EAST' : null)
   })
 })

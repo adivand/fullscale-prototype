@@ -1,5 +1,5 @@
 import { cellKey, laneOf, pathStep, HEIGHT } from '../engine/geometry'
-import type { Cell } from '../engine/geometry'
+import type { Cell, Owner } from '../engine/geometry'
 import type { Troop } from './cards'
 import { idOrder, opponent, record, sendOoc, slotKey } from './state'
 import type { Game, Slot } from './state'
@@ -159,12 +159,30 @@ export function resolveAttacks(game: Game, attacks: readonly Attack[]): void {
       sendOoc(game, attack.tokenId)
     }
   }
-  const deferred = new Set(ordered.map(({ slot }) => slot.split(':')[0])).size < ordered.length
-  if (deferred) record(game, { type: 'DEFERRED_ATTACK_PAIRING', attackers: ordered.map(({ attack }) => attack.tokenId) })
-
-  for (const { attack, slot } of ordered) {
-    if (defended.some(hit => hit.attack.tokenId === attack.tokenId)) continue
-    const top = game.citySlots[slot].pop()
+  const otherHits = ordered.filter(({ attack }) => !defended.some(hit => hit.attack.tokenId === attack.tokenId))
+  const remainingLayers = new Map<Slot, number>()
+  const plannedCityLosses = new Map<Owner, number>()
+  const plan = otherHits.map(hit => {
+    const stack = game.citySlots[hit.slot]
+    const layer = (remainingLayers.get(hit.slot) ?? stack.length) - 1
+    remainingLayers.set(hit.slot, layer)
+    const target = game.tokenRegistry[stack[layer]]
+    if (target?.kind === 'CITY') plannedCityLosses.set(target.owner, (plannedCityLosses.get(target.owner) ?? 0) + 1)
+    return { ...hit, target, exposedFinal: lethal(hit) }
+  })
+  const additional = new Set(ordered.map(({ slot }) => slot.split(':')[0])).size < ordered.length
+  if (additional) record(game, { type: 'DEFERRED_ATTACK_PAIRING', attackers: ordered.map(({ attack }) => attack.tokenId) })
+  const wouldLose = (owner: Owner) => plannedCityLosses.get(owner) === game.players[owner].intactCityIds.length
+  const simultaneousDefeat = wouldLose('WEST') && wouldLose('EAST')
+  for (const hit of plan) {
+    const { attack, slot, target } = hit
+    // An initially shielded last City does not participate in mutual final defense.
+    // Defer its City hit if concurrent stacks would otherwise both be eliminated.
+    if (simultaneousDefeat && target?.kind === 'CITY' && !hit.exposedFinal) {
+      record(game, { type: 'ATTACK_DEFERRED', tokenId: attack.tokenId, slot })
+      continue
+    }
+    const top = target ? game.citySlots[slot].pop() : undefined
     record(game, { type: 'CITY_ATTACK', tokenId: attack.tokenId, slot, defender: top })
     if (!top) {
       record(game, { type: 'ATTACK_EMPTY', tokenId: attack.tokenId, slot })
@@ -175,10 +193,7 @@ export function resolveAttacks(game: Game, attacks: readonly Attack[]): void {
     if (defender.kind === 'CITY') player.intactCityIds = player.intactCityIds.filter(id => id !== top)
     record(game, { type: defender.kind === 'CITY' ? 'CITY_DESTROY' : 'INFRA_DESTROY', tokenId: top, slot })
     sendOoc(game, top)
-    if (!player.intactCityIds.length) {
-      game.result = opponent(defender.owner)
-      if (deferred) break
-    }
+    if (!player.intactCityIds.length) game.result = opponent(defender.owner)
   }
   if (game.result) {
     record(game, { type: 'WIN', owner: game.result })

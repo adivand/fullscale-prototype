@@ -1,7 +1,7 @@
 import { automaticMove, inBounds, LANES, laneOf, OWNERS, pathStep, progress, route } from '../engine/geometry'
 import type { Cell, Lane, Military, Owner } from '../engine/geometry'
 import { ACTIONS, OPENING, SUPPLY } from './cards'
-import type { Card, Direction, Token } from './cards'
+import type { Card, Direction, Token, Troop } from './cards'
 import { resolveContact, terminal } from './combat'
 import type { Attack, Move } from './combat'
 import { boardTroops, idOrder, production, record, slotKey, RULES_VERSION } from './state'
@@ -55,7 +55,7 @@ export function createGame(seed: number): Game {
   const game: Game = {
     version: RULES_VERSION, seed, turn: 0, phase: 'ORDER', beat: 0, rank: 0,
     players: { WEST: player('WEST'), EAST: player('EAST') },
-    cardRegistry, tokenRegistry, board: {}, citySlots, activationOrder: { WEST: [], EAST: [] }, eventLog: [], result: null,
+    cardRegistry, tokenRegistry, board: {}, citySlots, activationOrder: { WEST: [], EAST: [] }, activationStartingCells: {}, eventLog: [], result: null,
   }
   startTurn(game)
   return game
@@ -75,6 +75,7 @@ function startTurn(game: Game): void {
   game.beat = 0
   game.rank = 0
   game.activationOrder = { WEST: [], EAST: [] }
+  game.activationStartingCells = {}
   for (const owner of OWNERS) {
     const player = game.players[owner]
     player.committedOrders = null
@@ -135,8 +136,13 @@ function commitInPlace(game: Game, owner: Owner, orders: readonly string[]) {
   if (over) record(game, { type: 'OVER_BUDGET', owner, estimate, available: player.resources, privateTo: owner })
 }
 
+function copyGame(game: Game): Game {
+  // Transitions append events and only annotate notes created within the current transition.
+  return { ...structuredClone({ ...game, eventLog: [] }), eventLog: [...game.eventLog] }
+}
+
 export function commitOrders(game: Game, owner: Owner, orders: readonly string[]): Game {
-  const next = structuredClone(game)
+  const next = copyGame(game)
   commitInPlace(next, owner, orders)
   return next
 }
@@ -159,13 +165,16 @@ export function commandDestination(owner: Owner, type: Military, cell: Cell, dir
   return inBounds(next) ? next : undefined
 }
 
-export function autoMovement(token: Pick<import('./cards').Troop, 'owner' | 'type'>, cell: Cell) {
+export function autoMovement(token: Pick<Troop, 'owner' | 'type'>, cell: Cell) {
   if (terminal(token, cell)) return { breach: true } as const
   const move = automaticMove(token.owner, token.type, cell)
   if (move.breach) return move
-  let path = move.route.filter((point, index, steps) => {
+  let path = move.route.flatMap((point, index, steps) => {
     const previous = steps[index - 1] ?? cell
-    return point.x !== previous.x || point.y !== previous.y
+    const width = Math.abs(point.x - previous.x)
+    if (width) return Array.from({ length: width }, (_, step) =>
+      ({ x: previous.x + Math.sign(point.x - previous.x) * (step + 1), y: point.y }))
+    return point.y !== previous.y ? [point] : []
   })
   if (token.type === 'LAND') {
     const terminalIndex = path.findIndex(point => terminal(token, point))
@@ -288,7 +297,12 @@ function revealBeat(game: Game): void {
 
   if (game.result) return
   if (OWNERS.every(owner => game.players[owner].ended)) {
-    for (const owner of OWNERS) game.activationOrder[owner] = orderedTroops(game, owner).map(({ token }) => token.id)
+    for (const owner of OWNERS) {
+      game.activationOrder[owner] = orderedTroops(game, owner).map(({ token, cell }) => {
+        game.activationStartingCells[token.id] = cell
+        return token.id
+      })
+    }
     game.phase = 'RESOLUTION'
   }
 }
@@ -330,18 +344,23 @@ function advanceInPlace(game: Game): void {
 }
 
 export function advance(game: Game): Game {
-  const next = structuredClone(game)
+  const next = copyGame(game)
   advanceInPlace(next)
   return next
 }
 
-export function replay(seed: number, commands: readonly Command[], onFrame?: (game: Game) => void): Game {
+export function replay(seed: number, commands: readonly Command[], onFrame?: (game: Game, count: number) => void): Game {
   const game = createGame(seed)
-  onFrame?.(game)
-  for (const command of commands) {
-    if (command.type === 'advance') advanceInPlace(game)
-    else commitInPlace(game, command.owner, command.orders)
-    if (command.type === 'advance') onFrame?.(game)
-  }
+  onFrame?.(game, 0)
+  commands.forEach((command, index) => {
+    if (command.type === 'advance') {
+      advanceInPlace(game)
+      onFrame?.(game, index + 1)
+    } else {
+      const expected = OWNERS.find(owner => !game.players[owner].committedOrders)
+      if (command.owner !== expected) throw new Error('Invalid player order')
+      commitInPlace(game, command.owner, command.orders)
+    }
+  })
   return game
 }

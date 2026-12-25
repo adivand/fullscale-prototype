@@ -35,6 +35,7 @@ export type Game = {
   board: Partial<Record<string, string>>
   citySlots: Record<Slot, string[]>
   activationOrder: Record<Owner, string[]>
+  activationStartingCells: Record<string, Cell>
   eventLog: Event[]
   result: Owner | null
 }
@@ -64,6 +65,7 @@ type Payload = {
   ACTIVATE_SKIPPED: { tokenId: string }
   CITY_ATTACK: { tokenId: string; slot: Slot; defender?: string }
   ATTACK_EMPTY: { tokenId: string; slot: Slot }
+  ATTACK_DEFERRED: { tokenId: string; slot: Slot }
   CITY_DESTROY: { tokenId: string; slot: Slot }
   INFRA_DESTROY: { tokenId: string; slot: Slot }
   TOKEN_OOC: { tokenId: string; owner: Owner }
@@ -119,13 +121,14 @@ export function gameView(game: Game, viewer?: Owner, includeLog = true) {
     turn: game.turn, phase: game.phase, beat: game.beat, rank: game.rank, result: game.result,
     hasNextRank: OWNERS.some(owner => game.rank < game.activationOrder[owner].length),
     players: players as Record<Owner, (typeof players)[string]>,
-    board: boardTroops(game), activationOrder: game.activationOrder,
+    board: boardTroops(game), activationOrder: game.activationOrder, activationStartingCells: game.activationStartingCells,
     citySlots: OWNERS.flatMap(owner => LANES.map(lane => ({
       owner, lane, key: slotKey(owner, lane), stack: game.citySlots[slotKey(owner, lane)].map(id => game.tokenRegistry[id]),
     }))),
     tokens: game.tokenRegistry,
     log: (includeLog ? game.eventLog : []).filter(event => !('privateTo' in event) || event.privateTo === viewer)
-      .map(event => event.type === 'ACTION_REVEAL' ? { ...event, card: game.cardRegistry[event.cardId] } : event),
+      .map((event, index) => event.type === 'ACTION_REVEAL' ?
+        { ...event, id: index + 1, card: game.cardRegistry[event.cardId] } : { ...event, id: index + 1 }),
   })
 }
 

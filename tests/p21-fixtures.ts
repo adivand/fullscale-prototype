@@ -1,0 +1,30 @@
+import type { Lane, Owner } from '../src/engine/geometry'
+import { commit, newSession, step } from '../src/p21/session'
+import type { Session } from '../src/p21/session'
+
+export function programNames(session: Session, owner: Owner, names: string[]) {
+  const hand = session.game.players[owner].hand
+  const prefix = names.map(name => hand.find(id => session.game.cardRegistry[id].name === name)!)
+  return [...prefix, ...hand.filter(id => !prefix.includes(id))]
+}
+
+export function siege21(goal: 'before-mutual' | 'victory'): Session {
+  let session = newSession(42, '00000000-0000-4000-8000-000000000021', 1000)
+  const place = (owner: Owner, lane?: Lane) => {
+    const names = lane ? [`L${lane}`, 'Infantry Deploy', 'END'] : ['END']
+    session = commit(session, owner, programNames(session, owner, names), 1000 + session.game.turn)
+  }
+  while (session.game.turn < 22 && !session.game.result) {
+    const { turn } = session.game
+    place('WEST', turn === 1 ? 1 : turn === 2 ? 2 : turn === (goal === 'victory' ? 3 : 9) ? 3 : undefined)
+    place('EAST', goal !== 'before-mutual' ? undefined : turn === 1 ? 2 : turn === 2 ? 3 : turn === 9 ? 1 : undefined)
+    while (session.game.turn === turn && !session.game.result) {
+      const next = step(session, 1000 + turn)
+      if (goal === 'before-mutual' && next.game.eventLog.slice(session.game.eventLog.length)
+        .some(event => event.type === 'MUTUAL_FINAL_DEFENSE')) return session
+      session = next
+    }
+  }
+  if (goal === 'victory' && session.game.result) return session
+  throw new Error(`Fixture did not reach ${goal}`)
+}

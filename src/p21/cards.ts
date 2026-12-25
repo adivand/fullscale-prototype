@@ -16,7 +16,7 @@ export const ACTIONS = {
   L3: { kind: 'SIGNAL', signal: 3, cost: 0 },
   END: { kind: 'SIGNAL', signal: 'END', cost: 0 },
   'Draw Card': { kind: 'INSTRUCTION', effect: 'DRAW_CARD', cost: 1, tw: 0 },
-  'Oil Rig Construct': { kind: 'CONSTRUCT', infrastructure: 'OIL_RIG', cost: 2, tw: 0 },
+  'Oil Rig': { kind: 'CONSTRUCT', infrastructure: 'OIL_RIG', cost: 2, tw: 0 },
   'Infantry Deploy': { kind: 'DEPLOY', troop: { name: 'Infantry', type: 'LAND', level: 1, power: 2 }, cost: 1, tw: 0 },
   'Patrol Boat Deploy': { kind: 'DEPLOY', troop: { name: 'Patrol Boat', type: 'SEA', level: 1, power: 2 }, cost: 2, tw: 1 },
   'Aircraft Deploy': { kind: 'DEPLOY', troop: { name: 'Aircraft', type: 'AIR', level: 1, power: 3 }, cost: 3, tw: 2 },
@@ -32,7 +32,7 @@ export type Token = { id: string; owner: Owner } & (
 )
 export type Troop = Extract<Token, { kind: 'TROOP' }>
 
-export const OPENING = ['L1', 'L2', 'L3', 'END', 'Draw Card', 'Oil Rig Construct', 'Infantry Deploy', 'Command SOUTH'] as const
+export const OPENING = ['L1', 'L2', 'L3', 'END', 'Draw Card', 'Oil Rig', 'Infantry Deploy', 'Command SOUTH'] as const
 export const SUPPLY = [
   'Infantry Deploy', 'Infantry Deploy', 'Infantry Deploy', 'Patrol Boat Deploy', 'Patrol Boat Deploy',
   'Aircraft Deploy', 'Aircraft Deploy', 'Command NORTH', 'Command NORTH', 'Command SOUTH',
