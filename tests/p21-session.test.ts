@@ -1,0 +1,110 @@
+import { expect, it } from 'vitest'
+import { gameView } from '../src/p21'
+import { archive, commit, historicalState, newSession, restore, resume, serialize, step, undo, unlock } from '../src/p21/session'
+import { exportCSV, exportMarkdown, fullMatch, importMatch, publicMatch, statistics } from '../src/p21/analytics'
+import { observableState } from '../src/p21/observer'
+import { programNames, siege21 } from './p21-fixtures'
+
+function fresh() {
+  return newSession(42, '00000000-0000-4000-8000-000000000021', 1000)
+}
+
+it('restores the exact draft, locks on unlock or reveal, and supports undo for both players', () => {
+  let session = unlock(fresh(), 'WEST')
+  const cards = programNames(session, 'WEST', ['L3', 'Oil Rig', 'END'])
+  session.draft!.cards = cards
+  session = restore(serialize(session))
+  expect(session.draft).toEqual({ owner: 'WEST', cards })
+  session = commit(session, 'WEST', cards)
+  expect(undo(restore(serialize(session))).draft).toEqual({ owner: 'WEST', cards })
+  session = unlock(session, 'EAST')
+  expect(() => undo(restore(serialize(session)))).toThrow('locked')
+  session = commit(session, 'EAST', session.draft!.cards)
+  expect(undo(session).draft?.owner).toBe('EAST')
+  session = step(session)
+  expect(() => undo(session)).toThrow('locked')
+  expect(restore(serialize(session)).game).toEqual(session.game)
+  expect(session.game.eventLog.filter(event => event.type === 'CONSTRUCT')).toHaveLength(1)
+})
+
+it('records completed and archived games and round-trips a self-contained replay exactly', () => {
+  const victory = siege21('victory')
+  const imported = importMatch(JSON.stringify(fullMatch(victory)))
+  expect(imported.game).toEqual(victory.game)
+  expect(imported.frames).toEqual(victory.frames)
+  for (const index of [0, 7, victory.frames.length - 1]) {
+    expect(historicalState(imported, index)).toEqual(historicalState(victory, index))
+  }
+  expect(historicalState(victory, 0).eventLog).toHaveLength(2)
+  expect(historicalState(victory, victory.frames.length - 1)).toEqual(victory.game)
+  const archived = restore(serialize({ ...fresh(), match: archive(fresh(), 2000) }))
+  expect(archived.match).toMatchObject({ status: 'abandoned', endedAt: 2000 })
+  expect(resume(archived).match.status).toBe('active')
+})
+
+it('aggregates event-driven analytics and exports structured CSV and Markdown', () => {
+  const victory = siege21('victory')
+  const stats = statistics(victory.game)
+  expect(stats.players.WEST).toMatchObject({ citiesDestroyed: 3, firstCityTurn: 7,
+    finalCityTurn: victory.game.turn, troopsDeployed: { LAND: 3, SEA: 0, AIR: 0 } })
+  expect(stats.cityTimeline.filter(event => event.destroyed === 'EAST')).toHaveLength(3)
+  const csv = exportCSV(victory)
+  expect(csv.split('\r\n')).toHaveLength(Object.keys(fullMatch(victory).summary).length + victory.game.eventLog.length +
+    csv.split('\r\n').filter(line => line.startsWith('"statistic"') || line.startsWith('"card_usage"')).length + 1)
+  expect(csv).toContain('"CITY_DESTROY"')
+  expect(csv).toContain('"troopsDeployed.LAND","3"')
+  expect(exportMarkdown(victory)).toContain('Winner **WEST**')
+  expect(exportMarkdown(victory)).toContain('## Card usage')
+})
+
+it('rejects malformed, incomplete, tampered, or incompatible files', () => {
+  const exported = fullMatch(siege21('victory'))
+  for (const invalid of [
+    '{', JSON.stringify({ format: 'FULLSCALE_MATCH', match: exported.match }),
+    JSON.stringify({ ...exported, checkpoints: exported.checkpoints.slice(1) }),
+    JSON.stringify({ ...exported, initialState: { ...exported.initialState, seed: 98 } }),
+    JSON.stringify({ ...exported, match: { ...exported.match, rulesVersion: 'P2.0' } }),
+    JSON.stringify({ ...exported, match: { ...exported.match, commands: [{ type: 'advance' }] } }),
+  ]) expect(() => importMatch(invalid)).toThrow()
+  expect(() => restore('{"version":2,"seed":42,"commands":[]}')).toThrow()
+  expect(() => importMatch(JSON.stringify(publicMatch(fresh())))).toThrow()
+})
+
+it('exposes only the current private draft and public information, even after a draw', () => {
+  let session = fresh()
+  session = commit(session, 'WEST', programNames(session, 'WEST', ['Draw Card', 'END']))
+  session = unlock(session, 'EAST')
+  const east = observableState(session, 'EAST', ['commit-orders'])
+  expect(east.availableCards).toHaveLength(8)
+  expect(east.draft.every(id => id.startsWith('EAST'))).toBe(true)
+  expect(JSON.stringify(east)).not.toMatch(/WEST-A[5-9]|drawPile|"seed"/)
+  session = commit(session, 'EAST', session.draft!.cards)
+  session = step(session)
+  const drawn = session.game.eventLog.find(event => event.type === 'DRAW')!
+  expect(gameView(session.game).log).not.toContainEqual(drawn)
+  expect(JSON.stringify(publicMatch(session))).not.toMatch(/drawPile|"seed"|"orders"/)
+  expect(JSON.stringify(publicMatch(session))).not.toContain(drawn.cardId)
+  expect(exportCSV(session)).not.toContain(drawn.cardId)
+  expect(observableState(session, 'WEST', []).availableCards).toEqual([])
+  expect(() => fullMatch(session)).toThrow()
+})
+
+it('replays a seeded mutual final defense and resumes with both last Cities intact', () => {
+  const before = siege21('before-mutual')
+  const result = step(before)
+  expect(result.game.eventLog.at(-3)).toMatchObject({ type: 'MUTUAL_FINAL_DEFENSE' })
+  expect(result.game.result).toBeNull()
+  expect(result.game.players.WEST.intactCityIds).toHaveLength(1)
+  expect(result.game.players.EAST.intactCityIds).toHaveLength(1)
+  expect(step(result).game.turn).toBe(result.game.turn + 1)
+})
+
+it('does not disclose over-budget commitments through timing gaps in the public event stream', () => {
+  let session = fresh()
+  session = commit(session, 'WEST', programNames(session, 'WEST', ['L1', 'Infantry Deploy', 'Oil Rig', 'Draw Card', 'END']))
+  session = unlock(session, 'EAST')
+  const state = observableState(session, 'EAST', [])
+  expect(state.publicEvents.map(event => event.id)).toEqual([1, 2, 3])
+  expect(state.publicEvents.at(-1)).toMatchObject({ type: 'COMMIT', owner: 'WEST' })
+  expect(session.game.eventLog.at(-1)).toMatchObject({ type: 'OVER_BUDGET', privateTo: 'WEST' })
+})

@@ -22,7 +22,7 @@ test('P2-TEST-34 · private touch programming through City destruction and next 
   test.setTimeout(75_000)
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto('./')
+  await page.goto('./p2.html')
   await expect(page).toHaveTitle(/P2\.0 City Siege/)
   await expect(page.locator('.board .cell')).toHaveCount(48)
   await expect(page.locator('.city-slot')).toHaveCount(6)
@@ -82,7 +82,7 @@ test('P2-TEST-30 · seeded browser replay shows both last Cities surviving', asy
   await page.addInitScript(({ key, value }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, value)
   }, { key: SAVE_KEY, value: serialize(fixture) })
-  await page.goto('./')
+  await page.goto('./p2.html')
   await expect(page.locator('.city-slot').filter({ hasText: 'Last City threatened' })).toHaveCount(0)
   await expect(stack(page)).toHaveCount(0)
   await button(page, `Resolve rank ${fixture.game.rank + 1}`).tap()
@@ -98,7 +98,7 @@ test('P2-TEST-30 · seeded browser replay shows both last Cities surviving', asy
 test('a legal seeded match concludes at the third lost City and can start again', async ({ page }) => {
   const fixture = siegeFixture('victory')
   await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), { key: SAVE_KEY, value: serialize(fixture) })
-  await page.goto('./')
+  await page.goto('./p2.html')
   await expect(title(page)).toHaveText('West wins')
   await expect(page.locator('.siege-score .east')).toContainText('0/3 Cities')
   await button(page, /New P2 Game/).tap()
@@ -109,7 +109,7 @@ test('a legal seeded match concludes at the third lost City and can start again'
 
 test('P2-TEST-33 · P1 save is isolated and a reload conceals private orders', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('fullscale.p1.session', '{"version":1,"seed":23,"commands":[]}'))
-  await page.goto('./')
+  await page.goto('./p2.html')
   await expect(title(page)).toHaveText('Pass to West')
   await program(page, 'West', [/Draw Card/])
   await page.reload()

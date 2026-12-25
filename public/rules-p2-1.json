@@ -1,0 +1,104 @@
+{
+  "rulesVersion": "P2.1",
+  "game": "FULLSCALE City Siege",
+  "objective": "Destroy all three opposing Cities.",
+  "players": ["WEST", "EAST"],
+  "phases": ["production and recovery", "private ORDER programming", "paired ORDER reveal", "paired RESOLUTION", "cleanup or FINISHED"],
+  "board": {
+    "width": 6,
+    "height": 8,
+    "coordinateBase": 1,
+    "lanesByColumn": [1, 1, 2, 2, 3, 3],
+    "directions": {"NORTH": [-1, 0], "EAST": [0, 1], "SOUTH": [1, 0], "WEST": [0, -1]},
+    "citySlotsPerPlayer": 3,
+    "citySlotsAreOutsideGrid": true,
+    "terminalRows": {"WEST": 8, "EAST": 1},
+    "terminalCellRule": "Both cells of the row in each lane are terminal for every Troop type.",
+    "westRouteLane1": [[1, 1], [2, 1], [2, 2], [1, 2], [1, 3], [2, 3], [2, 4], [1, 4], [1, 5], [2, 5], [2, 6], [1, 6], [1, 7], [2, 7], [2, 8], [1, 8]],
+    "laneRoute": "Add twice the zero-based lane index to x. East uses the reverse route.",
+    "view": "The private player's Cities are at the bottom. The board and compass rotate, while world coordinates and directions stay fixed."
+  },
+  "startingHand": ["L1", "L2", "L3", "END", "Draw Card", "Oil Rig", "Infantry Deploy", "Command SOUTH"],
+  "drawSupply": ["Infantry Deploy", "Infantry Deploy", "Infantry Deploy", "Patrol Boat Deploy", "Patrol Boat Deploy", "Aircraft Deploy", "Aircraft Deploy", "Command NORTH", "Command NORTH", "Command SOUTH"],
+  "cards": {
+    "L1": {"kind": "SIGNAL", "signal": 1, "cost": 0},
+    "L2": {"kind": "SIGNAL", "signal": 2, "cost": 0},
+    "L3": {"kind": "SIGNAL", "signal": 3, "cost": 0},
+    "END": {"kind": "SIGNAL", "signal": "END", "cost": 0},
+    "Draw Card": {"kind": "INSTRUCTION", "effect": "DRAW_CARD", "cost": 1, "tw": 0},
+    "Oil Rig": {"kind": "CONSTRUCT", "infrastructure": "OIL_RIG", "cost": 2, "tw": 0},
+    "Infantry Deploy": {"kind": "DEPLOY", "troop": {"name": "Infantry", "type": "LAND", "level": 1, "power": 2}, "cost": 1, "tw": 0},
+    "Patrol Boat Deploy": {"kind": "DEPLOY", "troop": {"name": "Patrol Boat", "type": "SEA", "level": 1, "power": 2}, "cost": 2, "tw": 1},
+    "Aircraft Deploy": {"kind": "DEPLOY", "troop": {"name": "Aircraft", "type": "AIR", "level": 1, "power": 3}, "cost": 3, "tw": 2},
+    "Command NORTH": {"kind": "COMMAND", "direction": "NORTH", "cost": 1, "tw": 0},
+    "Command SOUTH": {"kind": "COMMAND", "direction": "SOUTH", "cost": 1, "tw": 0}
+  },
+  "draw": {"automatic": false, "reshuffle": false, "instructionDrawCount": 1, "emptyPileStillPays": true, "firstProgrammable": "the following turn"},
+  "economy": {
+    "perIntactCity": 1, "perActiveOilRig": 1, "carryover": false, "allowOverBudget": true,
+    "payment": "Accepted Actions pay individually at resolution. An illegal or unaffordable Action costs zero and remains in hand. Subsequent Actions still resolve.",
+    "newRigProduction": "first production event on the following turn",
+    "rigPlacement": "top of the selected friendly slot, including ruins, without a stack cap"
+  },
+  "turnWait": {
+    "returnTurnFormula": "playTurn + printedTW + 1",
+    "signalsStage": false,
+    "destroyedAssetsRecover": false,
+    "actionsAndAssetsIndependent": true
+  },
+  "programming": {
+    "required": "Exactly one instance ID for each card currently in hand.",
+    "lane": "The latest lane Signal before an Action sets its target lane. Draw Card is global.",
+    "end": "END stops the owner's reveal; lower cards stay hidden.",
+    "commitment": "You can edit your own commitment while the handoff or shared reveal confirmation is concealed. The next player's unlock or the first reveal locks it.",
+    "pairing": "Scan Signals before taking the next actual play from each side. Resolve the paired Actions on one pre-beat state."
+  },
+  "movement": {
+    "deploy": "Contact at selected owner-lane route index 1. Index 0 is visual.",
+    "targeting": "Command selects the frontmost friendly Troop in the selected lane by owner-route progress.",
+    "command": {"LAND": {"NORTH": -1, "SOUTH": 1, "units": "route positions"}, "SEA": {"NORTH": -1, "SOUTH": 1, "units": "x cells"}, "AIR": {"NORTH": -2, "SOUTH": 2, "units": "x cells"}},
+    "automatic": {
+      "LAND": "Advance up to two route positions. Stop at the first cell on the terminal row.",
+      "SEA": "Shift one cell North, or South from x=1, and advance up to two rows toward the opponent.",
+      "AIR": "Sweep up to three cells North, advance one row, reverse the lateral sweep, then advance one more row if available. Land at original x."
+    },
+    "activation": {
+      "freezeAt": "start of RESOLUTION",
+      "sort": ["owner-route progress descending", "lane ascending", "token ID ascending"],
+      "paired": true, "maximumPerTroop": 1, "skipDestroyed": true, "useCurrentPosition": true
+    }
+  },
+  "combat": {
+    "contact": "Only final destinations and direct swaps. Intermediate path points are transit.",
+    "clash": "Opposing movers to the same cell or directly swapping origins compare printed Power. Higher survives and equal destroys both.",
+    "surprise": "Compare moving Power + 1 against a stationary defender. Greater destroys defender, equal destroys both, lower destroys attacker.",
+    "surpriseBonus": 1,
+    "push": "Shift a friendly occupant one owner-route step, recursively. Block if the chain cannot clear. Competing equally viable blocked placements cancel together."
+  },
+  "cityAttacks": {
+    "duringOrders": ["friendly Push crossing into terminal row", "forward Land Command reaching or starting on terminal row"],
+    "duringResolution": "Attack once after surviving arrival or once in place when starting at terminal.",
+    "targets": "The highest exposed layer in the opposing slot for the attacker's lane. Empty slots receive an empty attack event.",
+    "layersPerAttack": 1,
+    "mutualFinalDefense": "Opposing same-event attacks on both exposed last Cities preserve both Cities and destroy both attackers. A shielded target does not trigger the exception.",
+    "largerAttackGroups": "Plan each stack top-down. If successive hits would otherwise destroy both final Cities, defer hits on last Cities that were shielded at event start."
+  },
+  "victory": {"trigger": "all three enemy Cities destroyed", "turnLimit": null, "draw": false},
+  "ui": {
+    "copyGameState": "copy-game-state",
+    "structuredOrderEntry": "AI Playtest Mode",
+    "laneSignals": ["signal-lane-1", "signal-lane-2", "signal-lane-3"],
+    "end": "signal-end",
+    "draw": "card-draw-instruction",
+    "oilRig": "card-construct-oil-rig",
+    "cardInstanceAttribute": "data-card-id",
+    "commit": "commit-orders",
+    "undo": "edit-orders",
+    "nextBeat": "reveal-next-beat",
+    "previousBeat": "reveal-previous-beat",
+    "nextActivation": "resolve-next-activation",
+    "rotate": "rotate-board",
+    "export": "export-match",
+    "boardCellPattern": "cell-x{X}-y{Y}"
+  }
+}
