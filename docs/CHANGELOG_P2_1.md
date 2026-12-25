@@ -13,5 +13,6 @@
 - The city board rotates on private unlock. A compass, next-direction arrows, token Power, endpoint-aware forecasts and the shared activation schedule connect the interface to engine state.
 - Drag or tap to reorder any card including END. The estimated budget updates as cards move. Concealed handoffs allow safe commitment edits.
 - Drafts survive reload, tab switching and backgrounding. Reveal playback separates the historical cursor from the live state.
+- Reveal and replay autoplay keep the board anchored in the viewport instead of jumping back to the page header between beats.
 - Match History includes archived and completed games, statistics, public live exports, full post-victory exports, validated imports and replay. Browser agents can copy a redacted game state or enter a full draft by card instance ID.
 - The release preserves the P2.0 and P1.0 routes and versioned saves, and retains the GitHub Pages base path.

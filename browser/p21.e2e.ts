@@ -183,6 +183,37 @@ test('private drafts, orientation, overplaying, drag, undo locks and historical 
   expect(errors).toEqual([])
 })
 
+test('live autoplay keeps the board in view between beats', async ({ page }, info) => {
+  await page.goto('./')
+  await program(page, 'West', ['signal-lane-1', 'card-WEST-A7', 'card-draw-instruction'])
+  await program(page, 'East')
+  await expect(title(page)).toHaveText('Orders sealed')
+
+  await page.clock.install()
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await board(page).evaluate(element => element.scrollIntoView({ block: 'center' }))
+  const viewport = () => board(page).evaluate(element => {
+    const { top, bottom } = element.getBoundingClientRect()
+    return { top, bottom, scroll: window.scrollY, height: window.innerHeight }
+  })
+  const before = await viewport()
+  if (info.project.name.includes('iphone')) expect(before.scroll).toBeGreaterThan(0)
+  expect(before.top).toBeLessThan(before.height)
+  expect(before.bottom).toBeGreaterThan(0)
+
+  for (const phase of ['Reveal beat 1', 'Reveal beat 2', 'Automatic Resolution', 'Automatic rank 1', 'Pass to West']) {
+    await page.clock.runFor(850)
+    await expect(title(page)).toHaveText(phase)
+    const after = await viewport()
+    expect(after.top).toBeLessThan(after.height)
+    expect(after.bottom).toBeGreaterThan(0)
+    if (before.scroll > 0) {
+      expect(after.scroll).toBeGreaterThan(0)
+      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(8)
+    }
+  }
+})
+
 test('a complete match reaches victory, exports all formats and imports read-only replay', async ({ page }, info) => {
   test.setTimeout(100_000)
   await page.goto('./')
