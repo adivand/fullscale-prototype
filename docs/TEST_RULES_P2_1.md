@@ -56,7 +56,7 @@ Freeze each owner's Troop IDs when Resolution starts. Sort by decreasing owner-r
 
 - Land advances up to two positions along its owner route, stopping at the first position on the enemy terminal row.
 - Sea shifts one cell North, or one cell South from x=1, then advances up to two forward rows. It may change lanes.
-- Air sweeps up to three cells North, advances one forward row, returns the same distance South, then advances one more forward row if available. Both owners sweep North first. The sweep is atomic and final x equals original x. From one row away, the flight lands on the terminal row at original x. From x=1 the lateral legs have zero length.
+- Air — One atomic flight has two legs for both players. First move one row toward the opponent and two cells North. Then move one more row toward the opponent and two cells South. At the North boundary, shorten both lateral shifts equally to stay on the board. From one row away, land on the terminal row at the original x. If already there, attack once in place. Check the midpoint as well as the landing cell. West flies (4,3) → (2,4) → (4,5). East flies (4,6) → (2,5) → (4,4). The midpoint is a waypoint within the same activation.
 
 The terminal row is y=8 for West and y=1 for East. Both cells of each lane on that row qualify for every Troop type. Starting on the terminal row ends the activation with one stationary City-stack attack. Reaching it by automatic motion stops at the legal destination, resolves contact, and gives one attack if the Troop survives. Excess forward motion is discarded. The route drawn on screen can include multiple transit cells. Only the endpoint and direct swaps interact with occupancy. Air returning to original x is part of reaching its atomic endpoint.
 
