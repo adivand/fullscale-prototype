@@ -60,7 +60,7 @@
     "automatic": {
       "LAND": "Advance up to two route positions. Stop at the first cell on the terminal row.",
       "SEA": "Shift one cell North, or South from x=1, and advance up to two rows toward the opponent.",
-      "AIR": "Sweep up to three cells North, advance one row, reverse the lateral sweep, then advance one more row if available. Land at original x."
+      "AIR": "One atomic flight has two legs for both players. First move one row toward the opponent and two cells North. Then move one more row toward the opponent and two cells South. At the North boundary, shorten both lateral shifts equally to stay on the board. From one row away, land on the terminal row at the original x. If already there, attack once in place."
     },
     "activation": {
       "freezeAt": "start of RESOLUTION",
