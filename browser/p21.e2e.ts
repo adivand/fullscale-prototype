@@ -75,7 +75,7 @@ test('private drafts, orientation, overplaying, drag, undo locks and historical 
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.goto('./')
-  await expect(page).toHaveTitle(/P2\.2\.1/)
+  await expect(page).toHaveTitle(/P2\.3/)
   await expect(board(page).locator('.cell')).toHaveCount(48)
   await expect(page.getByTestId('cell-x6-y8')).toBeVisible()
   await unlock(page, 'West')
