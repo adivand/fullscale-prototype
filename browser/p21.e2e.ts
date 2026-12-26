@@ -154,6 +154,7 @@ test('private drafts, orientation, overplaying, drag, undo locks and historical 
   await expect(page.locator('#ai-error')).toContainText('Draft updated')
   await page.keyboard.press('Escape')
   await page.getByTestId('commit-orders').click()
+  await expect(page.locator('#order-ids')).toHaveCount(0)
   await page.getByTestId('edit-orders').click()
   expect(await stackIds(page)).toEqual(saved)
   await page.getByTestId('commit-orders').click()

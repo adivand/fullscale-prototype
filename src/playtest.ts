@@ -112,7 +112,8 @@ function conceal() {
   hoveredTroop = ''
   cardPreview = true
   cancelDrag()
-  if (dialog.open) dialog.close()
+  if (dialog.open) dialog.close('concealed')
+  dialogContent.replaceChildren()
 }
 
 function privateViewId(session: Session) {
