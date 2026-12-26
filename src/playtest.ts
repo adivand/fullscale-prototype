@@ -9,7 +9,7 @@ import { opponent, slotKey } from './p21/state'
 import { ACTIONS } from './p21/cards'
 import { forecastTroop, forecastCard } from './p21/forecast'
 import { archive, commit, historicalState, IMPORT_LIMIT, newSession, nextPlayer, reorder, restore, resume,
-  SAVE_KEY, SAVE_LIMIT, serialize, step, undo, unlock } from './p21/session'
+  LEGACY_SAVE_KEY, SAVE_KEY, SAVE_LIMIT, serialize, step, undo, unlock } from './p21/session'
 import type { Session } from './p21/session'
 import { exportCSV, exportMarkdown, fullMatch, importMatch, matchSummary, publicMatch, statistics, statRows } from './p21/analytics'
 import { observableState } from './p21/observer'
@@ -64,12 +64,16 @@ function save() {
   })
 }
 
+function storedMatch() {
+  return localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY)
+}
+
 function load(raw: string | null) {
   if (!raw) return undefined
   try {
     return restore(raw)
   } catch {
-    notice = 'This P2.1 save could not be read. Start a new game to continue.'
+    notice = 'This City Siege save could not be read. Start a new game to continue.'
     return undefined
   }
 }
@@ -77,7 +81,7 @@ function load(raw: string | null) {
 function sync() {
   let raw: string | null
   try {
-    raw = localStorage.getItem(SAVE_KEY)
+    raw = storedMatch()
   } catch {
     return false
   }
@@ -195,7 +199,7 @@ function render(focus?: 'phase' | 'autoplay' | HTMLButtonElement) {
     if (screen === 'history') renderHistory()
     else {
       app.innerHTML = `<section class="panel history-panel"><h2>Saved match unavailable</h2>
-        <p class="storage-notice" role="status"></p><button class="primary" data-action="new">New P2.2.1 Game</button></section>`
+        <p class="storage-notice" role="status"></p><button class="primary" data-action="new">New P2.3 Game</button></section>`
       report(notice)
     }
     return
@@ -286,11 +290,23 @@ function animatePaths(events: ViewEvent[]) {
   const cellWidth = board.clientWidth / WIDTH
   const cellHeight = board.clientHeight / HEIGHT
   for (const unit of board.querySelectorAll<HTMLElement>('.unit-position[data-path]')) {
-    const shifts = unit.dataset.path!.split(' ').map(point => {
-      const [x, y] = point.split(',').map(Number)
-      return { transform: `translate(${x * cellWidth}px, ${y * cellHeight}px)` }
-    })
-    unit.animate(shifts, { duration: Math.min(720, 115 * shifts.length), easing: 'ease-out' })
+    const shifts = (unit.dataset.segments ?? unit.dataset.path!).split('|').map(segment =>
+      segment.split(' ').map(point => {
+        const [x, y] = point.split(',').map(Number)
+        return { transform: `translate(${x * cellWidth}px, ${y * cellHeight}px)` }
+      }))
+    const steps = unit.dataset.path!.split(' ').length
+    const duration = Math.min(720, 115 * steps)
+    if (shifts.length === 1) unit.animate(shifts[0], { duration, easing: 'ease-out' })
+    else {
+      // The two edge frames share one offset, so no frame interpolates across the board.
+      let time = 0
+      const frames = shifts.flatMap((segment, index) => segment.map((point, step) => {
+        if (step > 0) time += step === 1 && index > 0 || step === segment.length - 1 && index < shifts.length - 1 ? 0.5 : 1
+        return { ...point, offset: time / (steps - 1) }
+      }))
+      unit.animate(frames, { duration, easing: 'linear' })
+    }
   }
 }
 
@@ -573,14 +589,16 @@ async function handleButton(button: HTMLButtonElement) {
       <li>A Troop attacks one City-space layer on its terminal row. During orders, only a qualifying Push or forward Land Command grants this attack.</li>
       <li>Destroy all three enemy Cities to win. Simultaneous attacks on both exposed final Cities destroy the attackers and preserve both Cities.</li></ol>
       <p class="muted">Borders separate lanes. Barriers form the snake routes. Walls mark the end rows. Boundaries are the sides of the board.</p>
-      <p><a href="./rules-p2-1.json">Machine-readable rules</a></p>
+      <p>In P2.3, North and South edges connect. Sea and Aircraft continue across the opposite edge. Land follows its snake route.</p>
+      <p><a href="./rules-p2-3.json">P2.3 machine-readable rules</a>${current?.game.version === 'P2.1' ?
+        ' · <a href="./rules-p2-1.json">Rules for this saved match</a>' : ''}</p>
       <button class="primary" value="close">Close</button>`)
     return
   }
   if (action === 'new' || action === 'reset') {
-    displayDialog(`<h2 id="dialog-title">${action === 'reset' ? 'Restart with the same shuffle?' : 'Start a new P2.2.1 game?'}</h2>
+    displayDialog(`<h2 id="dialog-title">${action === 'reset' ? 'Restart with the same shuffle?' : 'Start a new P2.3 game?'}</h2>
       <p class="muted">The current match will be saved in Match History.</p>
-      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button class="primary" value="${action}">${action === 'reset' ? 'Reset match' : 'New P2.2.1 Game'}</button></div>`)
+      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button class="primary" value="${action}">${action === 'reset' ? 'Reset match' : 'New P2.3 Game'}</button></div>`)
     return
   }
   if (action === 'history') return openHistory(screen === 'replay' ? inspectedKey : current?.match.id)
@@ -754,7 +772,7 @@ function background() {
   render()
 }
 window.addEventListener('pagehide', background)
-window.addEventListener('storage', event => { if (event.key === SAVE_KEY) sync() })
+window.addEventListener('storage', event => { if (event.key === SAVE_KEY || event.key === LEGACY_SAVE_KEY) sync() })
 window.addEventListener('pageshow', sync)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') background()
@@ -762,7 +780,7 @@ document.addEventListener('visibilitychange', () => {
 })
 
 try {
-  lastSaved = localStorage.getItem(SAVE_KEY)
+  lastSaved = storedMatch()
   current = lastSaved ? load(lastSaved) : newSession(randomSeed())
 } catch {
   current = newSession(randomSeed())

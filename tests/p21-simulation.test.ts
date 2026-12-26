@@ -2,10 +2,10 @@ import { writeFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { inBounds, LANES, laneOf, OWNERS, progress } from '../src/engine/geometry'
 import type { Lane, Owner } from '../src/engine/geometry'
-import { advance, commitOrders, createGame, replay } from '../src/p21'
+import { advance, commitOrders, createGame, prepare, replay } from '../src/p21'
 import type { Card, Command, Game } from '../src/p21'
 import { statistics } from '../src/p21/analytics'
-import { boardTroops, opponent, slotKey } from '../src/p21/state'
+import { boardTroops, HISTORICAL_RULES_VERSION, opponent, RULES_VERSION, slotKey } from '../src/p21/state'
 
 const policies = ['random', 'infantry', 'aircraft', 'sea', 'economy', 'mixed'] as const
 type Policy = typeof policies[number]
@@ -57,9 +57,16 @@ function program(game: Game, owner: Owner, policy: Policy, random: () => number)
     if (action.kind !== 'INSTRUCTION') {
       const choices = [...available, ...(lane ? [lane] : [])].flatMap(target => {
         const own = board.filter(unit => laneOf(unit.cell) === target)
-        if (action.kind === 'COMMAND' && (!own.length ||
-            (policy !== 'random' && (action.direction === 'NORTH' || !own.some(unit => unit.token.type === 'LAND'))))) return []
-        const city = game.citySlots[slotKey(opponent(owner), target)].some(token => game.tokenRegistry[token].kind === 'CITY')
+        let landingLane = target
+        if (action.kind === 'COMMAND') {
+          if (game.version === RULES_VERSION) {
+            const effect = prepare(game, card, target)
+            if ('reason' in effect) return []
+            if (effect.kind === 'MOVE') landingLane = laneOf(effect.move.destination)
+          } else if (!own.length ||
+              (policy !== 'random' && (action.direction === 'NORTH' || !own.some(unit => unit.token.type === 'LAND')))) return []
+        }
+        const city = game.citySlots[slotKey(opponent(owner), landingLane)].some(token => game.tokenRegistry[token].kind === 'CITY')
         const wealth = game.citySlots[slotKey(owner, target)].length
         const threatened = boardTroops(game).filter(unit => unit.token.owner !== owner && laneOf(unit.cell) === target)
           .some(unit => progress(unit.token.owner, unit.cell) >= 12)
@@ -85,7 +92,7 @@ function confirm(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
 
-function invariant(game: Game, offset: number, activated: Set<string>, destroyed: Set<string>, lostCities: Set<string>) {
+function invariant(game: Game, offset: number, activated: Set<string>, destroyed: Set<string>, lostCities: Set<string>, previous: Game) {
   const board = Object.values(game.board)
   confirm(new Set(board).size === board.length, 'a Troop appears twice on the board')
   const onGrid = boardTroops(game)
@@ -99,7 +106,27 @@ function invariant(game: Game, offset: number, activated: Set<string>, destroyed
     confirm(player.intactCityIds.every(id => assets.includes(id) && !lostCities.has(id)), 'destroyed City returned')
     confirm(player.ooc.every(({ tokenId }) => !assets.includes(tokenId)), 'OOC asset returned')
   }
-  for (const event of game.eventLog.slice(offset)) {
+  const events = game.eventLog.slice(offset)
+  for (const id of Object.values(previous.board)) {
+    confirm(board.includes(id) || events.some(event => event.type === 'TOKEN_OOC' && event.tokenId === id),
+      'existing Troop disappeared without going OOC')
+  }
+  confirm(onGrid.every(({ token }) => OWNERS.includes(token.owner)), 'invalid Troop owner')
+  for (const event of events) {
+    if (event.type === 'INTENT') {
+      confirm(inBounds(event.destination) && event.path.every(inBounds), 'invalid route coordinate')
+      if (event.lateral) for (const leg of event.lateral) {
+        if (leg.crossing === undefined) continue
+        const from = event.path[leg.crossing - 1] ?? event.origin
+        const to = event.path[leg.crossing]
+        confirm(from && to && from.y === to.y && (leg.dx < 0 ? from.x === 1 && to.x === 6 : from.x === 6 && to.x === 1),
+          'invalid crossing')
+      }
+    }
+    if (game.version === RULES_VERSION && event.type === 'PLAY_FAIL' && event.reason === 'OFF_BOARD' && event.movement) {
+      const token = game.tokenRegistry[event.movement.tokenId]
+      confirm(token?.kind === 'TROOP' && token.type === 'LAND', 'lateral Command failed off board')
+    }
     if (event.type === 'ACTIVATE') {
       const key = `${event.turn}:${event.tokenId}`
       confirm(!activated.has(key), 'Troop activated twice')
@@ -119,18 +146,21 @@ function invariant(game: Game, offset: number, activated: Set<string>, destroyed
   else confirm(OWNERS.every(owner => game.players[owner].intactCityIds.length > 0), 'missing victory')
 }
 
-it('plays 120 deterministic matches in side-swapped pairs and checks each resolved event', { timeout: 180_000 }, () => {
-  const result = { games: 0, westWins: 0, eastWins: 0, unfinished: 0, totalTurns: 0, maxTurns,
+it.each([[HISTORICAL_RULES_VERSION, 60], [RULES_VERSION, 100]] as const)(
+  '%s plays %i seeded pairs and reproduces each replay', { timeout: 180_000 }, (version, pairs) => {
+  const result = { version, wrapped: 0, wrappedCommands: 0, wrappedAutomatic: 0, wrappedCombat: 0,
+    activationCounts: { LAND: 0, SEA: 0, AIR: 0 }, cityHitCounts: { LAND: 0, SEA: 0, AIR: 0 },
+    games: 0, westWins: 0, eastWins: 0, unfinished: 0, totalTurns: 0, maxTurns,
     suspectedStalemates: 0, unfinishedMatches: [] as { seed: number; west: Policy; east: Policy; lastCityTurn: number;
       westCities: number; eastCities: number }[], invalidStates: 0, engineExceptions: 0, generated: { WEST: 0, EAST: 0 },
     policies: Object.fromEntries(policies.map(policy => [policy, eachPolicy()])),
     deployments: { LAND: 0, SEA: 0, AIR: 0 }, losses: { LAND: 0, SEA: 0, AIR: 0 }, kills: { LAND: 0, SEA: 0, AIR: 0 } }
-  for (let pair = 0; pair < 60; pair++) {
+  for (let pair = 0; pair < pairs; pair++) {
     const seed = (Math.imul(pair + 43, 2654435761)) >>> 0
     const first = policies[pair % policies.length]
     const second = policies[(pair + 1 + Math.floor(pair / policies.length) % 5) % policies.length]
     for (const sides of [{ WEST: first, EAST: second }, { WEST: second, EAST: first }]) {
-      let game = createGame(seed)
+      let game = createGame(seed, version)
       const commands: Command[] = []
       const activated = new Set<string>(), destroyed = new Set<string>(), lostCities = new Set<string>()
       const rng = { WEST: randomGenerator(seed ^ (policies.indexOf(sides.WEST) + 1)),
@@ -145,10 +175,11 @@ it('plays 120 deterministic matches in side-swapped pairs and checks each resolv
           }
           const { turn } = game
           while (game.turn === turn && !game.result) {
+            const previous = game
             game = advance(game)
             commands.push({ type: 'advance' })
             try {
-              invariant(game, offset, activated, destroyed, lostCities)
+              invariant(game, offset, activated, destroyed, lostCities, previous)
             } catch (error) {
               result.invalidStates++
               throw error
@@ -156,7 +187,7 @@ it('plays 120 deterministic matches in side-swapped pairs and checks each resolv
             offset = game.eventLog.length
           }
         }
-        if (JSON.stringify(replay(seed, commands)) !== JSON.stringify(game)) throw new Error('deterministic replay mismatch')
+        if (JSON.stringify(replay(seed, commands, undefined, 0, version)) !== JSON.stringify(game)) throw new Error('deterministic replay mismatch')
       } catch (error) {
         result.engineExceptions++
         throw new Error(`Seed ${seed}, ${sides.WEST} vs ${sides.EAST}, turn ${game.turn} · ${error}`, { cause: error })
@@ -164,8 +195,20 @@ it('plays 120 deterministic matches in side-swapped pairs and checks each resolv
       result.games++
       result.totalTurns += Math.min(maxTurns, game.turn)
       const stats = statistics(game.result ? game : { ...game, eventLog: game.eventLog.filter(event => event.turn <= maxTurns) })
+      for (const event of game.eventLog) {
+        if (event.type !== 'ACTIVATE' && event.type !== 'CITY_ATTACK') continue
+        const token = game.tokenRegistry[event.tokenId]
+        if (token.kind === 'TROOP') {
+          if (event.type === 'ACTIVATE') result.activationCounts[token.type]++
+          else result.cityHitCounts[token.type]++
+        }
+      }
       for (const owner of OWNERS) {
         const row = stats.players[owner]
+        result.wrapped += row.wrappedMovements
+        result.wrappedCommands += row.wrappedCommands
+        result.wrappedAutomatic += row.wrappedAutomatic
+        result.wrappedCombat += row.wrappedCombat
         result.generated[owner] += row.generated
         for (const type of ['LAND', 'SEA', 'AIR'] as const) {
           result.deployments[type] += row.troopsDeployed[type]
@@ -190,10 +233,15 @@ it('plays 120 deterministic matches in side-swapped pairs and checks each resolv
     }
   }
   const summary = { ...result, averageTurns: Number((result.totalTurns / result.games).toFixed(2)) }
-  if (process.env.FULLSCALE_SIMULATION_REPORT) writeFileSync(process.env.FULLSCALE_SIMULATION_REPORT, JSON.stringify(summary, null, 2) + '\n')
-  console.info('FULLSCALE P2.1 simulations', JSON.stringify(summary))
-  expect(result.games).toBe(120)
-  expect(result.westWins + result.eastWins + result.unfinished).toBe(120)
+  if (process.env.FULLSCALE_SIMULATION_REPORT) writeFileSync(process.env.FULLSCALE_SIMULATION_REPORT + `-${version}.json`, JSON.stringify(summary, null, 2) + '\n')
+  console.info('FULLSCALE simulations', JSON.stringify(summary))
+  expect(result.games).toBe(pairs * 2)
+  expect(result.westWins + result.eastWins + result.unfinished).toBe(pairs * 2)
   expect(result.engineExceptions).toBe(0)
   expect(result.invalidStates).toBe(0)
+  if (version === RULES_VERSION) {
+    expect(result.wrappedCommands).toBeGreaterThan(0)
+    expect(result.wrappedAutomatic).toBeGreaterThan(0)
+    expect(result.wrappedCombat).toBeGreaterThan(0)
+  }
 })

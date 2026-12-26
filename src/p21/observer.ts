@@ -1,4 +1,4 @@
-import { LANES } from '../engine/geometry'
+import { HEIGHT, LANES, WIDTH } from '../engine/geometry'
 import type { Owner } from '../engine/geometry'
 import { analyzeProgram, gameView, RULES_VERSION } from './index'
 import { forecastCard, forecastTroop } from './forecast'
@@ -13,7 +13,9 @@ export function observableState(session: Session, viewer: Owner | undefined, act
   const order = owner ? draft?.cards ?? [] : []
   const plan = owner ? analyzeProgram(order.map(id => game.cardRegistry[id]), game.players[owner].resources) : undefined
   return {
-    rulesVersion: RULES_VERSION, matchId: match.id, currentPlayer: owner ?? null,
+    rulesVersion: game.version, gameVersion: match.gameVersion,
+    geometry: { width: WIDTH, height: HEIGHT, lateralWrap: game.version === RULES_VERSION },
+    matchId: match.id, currentPlayer: owner ?? null,
     turn: view.turn, phase: view.phase, beat: view.beat, activationRank: view.rank,
     resources: { WEST: view.players.WEST.resources, EAST: view.players.EAST.resources },
     availableCards: hand, draft: order, estimatedCost: plan?.estimate ?? null,

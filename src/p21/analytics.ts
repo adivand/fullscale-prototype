@@ -1,4 +1,4 @@
-import { LANES, OWNERS } from '../engine/geometry'
+import { LANES, OWNERS, laneOf } from '../engine/geometry'
 import type { Military, Owner } from '../engine/geometry'
 import { createGame, gameView } from './index'
 import type { Game } from './index'
@@ -10,11 +10,19 @@ const units = (): Record<Military, number> => ({ LAND: 0, SEA: 0, AIR: 0 })
 const empty = () => ({
   generated: 0, spent: 0, unused: 0, drawn: 0, played: 0, failed: 0, overBudget: 0,
   troopsDeployed: units(), troopsDestroyed: units(), troopKills: units(),
+  wrappedMovements: 0, wrappedCommands: 0, wrappedAutomatic: 0, wrappedCombat: 0,
   clashes: 0, surprises: 0, pushes: 0, commands: 0, failedCommands: 0, activations: 0,
   rigsConstructed: 0, rigsDestroyed: 0, enemyRigsDestroyed: 0, oilIncome: 0, citiesDestroyed: 0,
   firstCityTurn: null as number | null, finalCityTurn: null as number | null,
   cards: {} as Record<string, { drawn: number; played: number; failed: number }>,
 })
+
+export function describeWrap(tokenName: string, wrap: NonNullable<Extract<Game['eventLog'][number], { type: 'MOVE' }>['wrap']>) {
+  const sides = wrap.lateral.flatMap(leg => leg.boundary ?? [])
+  const from = laneOf(wrap.origin)
+  const ending = from === wrap.lane ? `and returned to L${from}` : `from L${from} to L${wrap.lane}`
+  return `${tokenName} wrapped ${sides.join(' then ')} ${ending}`
+}
 
 export function statistics(game: Game) {
   const data = { WEST: empty(), EAST: empty() }
@@ -24,7 +32,14 @@ export function statistics(game: Game) {
     return token?.kind === 'TROOP' ? token : undefined
   }
   const timeline: { turn: number; beat: number; rank: number; destroyed: Owner; lane: number }[] = []
+  let encounter = ''
+  const wrappedIntents = new Set<string>()
   for (const event of game.eventLog) {
+    const position = `${event.turn}:${event.phase}:${event.beat}:${event.rank}`
+    if (position !== encounter) {
+      encounter = position
+      wrappedIntents.clear()
+    }
     const player = 'owner' in event ? data[event.owner] : undefined
     const token = 'tokenId' in event ? game.tokenRegistry[event.tokenId] : undefined
     if (event.type === 'PLAY_OK' || event.type === 'PLAY_FAIL' || event.type === 'DRAW') {
@@ -50,12 +65,24 @@ export function statistics(game: Game) {
       case 'OVER_BUDGET': player!.overBudget++; break
       case 'DEPLOY': if (token?.kind === 'TROOP') data[token.owner].troopsDeployed[token.type]++; break
       case 'TOKEN_OOC': if (token?.kind === 'TROOP') data[token.owner].troopsDestroyed[token.type]++; break
+      case 'INTENT':
+        if (event.lateral?.some(leg => leg.crossing !== undefined)) wrappedIntents.add(event.tokenId)
+        break
+      case 'MOVE':
+        if (event.wrap) {
+          const row = data[event.wrap.owner]
+          row.wrappedMovements++
+          if (event.phase === 'ORDER') row.wrappedCommands++
+          else row.wrappedAutomatic++
+        }
+        break
       case 'CLASH':
       case 'SURPRISE': {
         const [first, second] = event.type === 'CLASH' ? event.tokenIds : [event.attacker, event.defender]
         for (const [id, enemy] of [[first, second], [second, first]]) {
           const unit = troop(id)
           if (!unit) continue
+          if (wrappedIntents.has(id)) data[unit.owner].wrappedCombat++
           if (event.type === 'CLASH') data[unit.owner].clashes++
           else data[unit.owner].surprises++
           if (event.destroyed.includes(enemy)) data[unit.owner].troopKills[unit.type]++
@@ -91,6 +118,8 @@ export const statLabels: Record<Exclude<keyof Stats, 'cards'>, string> = {
   generated: 'Resources generated', spent: 'Resources spent', unused: 'Unused Resources',
   drawn: 'Cards drawn', played: 'Actions played', failed: 'Failed Actions', overBudget: 'Over-budget programs',
   troopsDeployed: 'Troops deployed', troopsDestroyed: 'Troops lost', troopKills: 'Troop kills',
+  wrappedMovements: 'Successful wrapped movements', wrappedCommands: 'Wrapped Commands',
+  wrappedAutomatic: 'Wrapped automatic movements', wrappedCombat: 'Troop contacts on wrapped routes',
   clashes: 'Clashes', surprises: 'Surprises', pushes: 'Troops pushed', commands: 'Commands played',
   failedCommands: 'Failed Commands', activations: 'Automatic activations', rigsConstructed: 'Oil Rigs constructed',
   rigsDestroyed: 'Own Oil Rigs lost', enemyRigsDestroyed: 'Enemy Oil Rigs destroyed', oilIncome: 'Resources from Oil Rigs', citiesDestroyed: 'Enemy Cities destroyed',
@@ -122,7 +151,7 @@ export function publicMatch(session: Session) {
 export function fullMatch(session: Session) {
   if (session.match.status !== 'completed') throw new Error('Full exports require a completed match')
   return { format: 'FULLSCALE_MATCH', match: session.match, summary: matchSummary(session),
-    initialState: createGame(session.match.seed), events: session.game.eventLog, checkpoints: session.frames }
+    initialState: createGame(session.match.seed, session.match.rulesVersion), events: session.game.eventLog, checkpoints: session.frames }
 }
 
 function stableJSON(value: unknown) {
@@ -194,6 +223,10 @@ export function exportMarkdown(session: Session) {
   }
   lines.push('', '## City destruction timeline and important events', '')
   for (const event of events) {
+    if (event.type === 'MOVE' && event.wrap) {
+      const name = session.game.tokenRegistry[event.tokenId].name
+      lines.push(`- Turn ${event.turn} · ${describeWrap(`${event.wrap.owner} ${name}`, event.wrap)} · (${event.destination.x}, ${event.destination.y})`)
+    }
     if (event.type === 'CITY_DESTROY') lines.push(`- Turn ${event.turn} · ${event.phase} · ${event.slot.replace(':', ' lane ')} City destroyed`)
     if (event.type === 'MUTUAL_FINAL_DEFENSE') lines.push(`- Turn ${event.turn} · Mutual final defense preserved both Cities`)
     if (event.type === 'WIN') lines.push(`- Turn ${event.turn} · ${event.owner} won`)

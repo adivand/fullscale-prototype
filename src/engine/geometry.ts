@@ -20,6 +20,14 @@ export function inBounds({ x, y }: Cell): boolean {
   return Number.isInteger(x) && Number.isInteger(y) && x >= 1 && x <= WIDTH && y >= 1 && y <= HEIGHT
 }
 
+export function wrapX(x: number): number {
+  return ((x - 1) % WIDTH + WIDTH) % WIDTH + 1
+}
+
+export function lateralStep(cell: Cell, dx: number): Cell {
+  return { x: wrapX(cell.x + dx), y: cell.y }
+}
+
 export function laneOf({ x }: Cell): Lane {
   return Math.ceil(x / 2) as Lane
 }

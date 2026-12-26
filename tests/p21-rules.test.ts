@@ -3,12 +3,14 @@ import { expect, it } from 'vitest'
 import { HEIGHT, WIDTH, route } from '../src/engine/geometry'
 import { ACTIONS, OPENING, SUPPLY } from '../src/p21/cards'
 import { RULES_VERSION } from '../src/p21'
-import { GAME_VERSION } from '../src/p21/session'
+import { HISTORICAL_RULES_VERSION } from '../src/p21/state'
+import { GAME_VERSION, HISTORICAL_GAME_VERSION } from '../src/p21/session'
 
-it('keeps the public P2.1 registry, opening cards and movement geometry synchronized with the engine', () => {
-  const rules = JSON.parse(readFileSync(new URL('../public/rules-p2-1.json', import.meta.url), 'utf8'))
-  expect(rules.rulesVersion).toBe(RULES_VERSION)
-  expect(rules.gameVersion).toBe(GAME_VERSION)
+it.each([['p2-1', HISTORICAL_RULES_VERSION, HISTORICAL_GAME_VERSION], ['p2-3', RULES_VERSION, GAME_VERSION]])(
+  'keeps rules %s synchronized with the engine', (file, rulesVersion, gameVersion) => {
+  const rules = JSON.parse(readFileSync(new URL(`../public/rules-${file}.json`, import.meta.url), 'utf8'))
+  expect(rules.rulesVersion).toBe(rulesVersion)
+  expect(rules.gameVersion).toBe(gameVersion)
   expect(rules.cards).toEqual(ACTIONS)
   expect(rules.startingHand).toEqual(OPENING)
   expect(rules.drawSupply).toEqual(SUPPLY)
