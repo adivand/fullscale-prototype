@@ -29,6 +29,10 @@ The starting checkout was P2.0 commit `53e648a`. Its 63 Vitest cases, TypeScript
 - Duration is wall-clock time between match creation and recorded completion or archival. Completed unused Resources include expired turn budgets and funds left at victory. A successful paid Deploy is counted even if the placement is blocked or its Troop immediately dies. Combat kills credit the opposing Troop even if both die.
 - Browser-local history depends on the browser's storage availability. There is no account sync. The save and file readers enforce encoded size limits. Preserve important completed games with a full JSON export.
 
+## P2.2.1 compatibility
+
+The original P2.1 and P2.2 sessions and exports both identify themselves as game version `P2.1`. They replay their existing commands with the original Aircraft trace. The first new advance records game version `P2.2.1` and the length of that legacy command prefix. Future commands use the corrected path. The rule family remains P2.1, and the local storage and history keys stay the same.
+
 ## Open design questions
 
 The tested strategies are simple scripted policies. Unit balance, conservation versus spending, long-match policy, Card supply, lane or Command terminology and additional attack types remain design questions. The simulation uses a 36-turn safety limit; ordinary gameplay has no turn cap.

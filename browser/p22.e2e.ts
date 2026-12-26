@@ -2,9 +2,9 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { serialize, SAVE_KEY, unlock } from '../src/p21/session'
+import { commit, serialize, SAVE_KEY, step, unlock } from '../src/p21/session'
 import type { Session } from '../src/p21/session'
-import { stocked21 } from '../tests/p21-fixtures'
+import { aircraft21, programNames, stocked21 } from '../tests/p21-fixtures'
 import { analyzeProgram } from '../src/p21'
 
 const viewports = [
@@ -39,11 +39,11 @@ async function fits(page: Page, selectors: string[]) {
   expect(dimensions.fits.filter(Boolean), `Clipped at ${dimensions.window.join(" × ")}`).toEqual([])
 }
 
-async function screenshot(page: Page, name: string, project: string) {
+async function screenshot(page: Page, name: string, project: string, animations: 'disabled' | 'allow' = 'disabled') {
   const directory = process.env.FULLSCALE_SCREENSHOTS
   if (!directory || !project.startsWith('chromium')) return
   mkdirSync(directory, { recursive: true })
-  await page.screenshot({ path: join(directory, `${name}.png`), animations: 'disabled', scale: 'css' })
+  await page.screenshot({ path: join(directory, `${name}.png`), animations, scale: 'css' })
 }
 
 test('the opening battlefield and primary controls fit the viewport matrix', async ({ page }, info) => {
@@ -189,4 +189,221 @@ test('dense resolution keeps both City stacks and playback visible during activa
   await expect(page.locator('#phase-title')).toHaveText('Automatic rank 3')
   await page.setViewportSize({ width: 320, height: 568 })
   await fits(page, ['.board-wrap', '.playback', '[data-testid="open-event-history"]'])
+})
+
+async function assertOrientation(page: Page, owner: 'WEST' | 'EAST') {
+  const west = owner === 'WEST'
+  const lanes = west ? [1, 2, 3] : [3, 2, 1]
+  const opponent = west ? 'EAST' : 'WEST'
+  const geometry = await page.locator('.board-wrap').evaluate(wrap => {
+    const bounds = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return { x: x + width / 2, y: y + height / 2 }
+    }
+    const cells = Array.from(wrap.querySelectorAll<HTMLElement>('.cell'), cell => ({
+      ...bounds(cell), xWorld: Number(cell.dataset.x), yWorld: Number(cell.dataset.y),
+      border: getComputedStyle(cell, '::after').content === '""',
+      barrier: getComputedStyle(cell, '::before').content === '""',
+    })).sort((a, b) => a.y - b.y || a.x - b.x)
+    const positions = (selector: string) => Array.from(wrap.querySelectorAll<HTMLElement>(selector), element => ({
+      ...bounds(element), value: element.dataset.slot ?? element.textContent,
+    })).sort((a, b) => a.x - b.x)
+    return { cells, lanes: positions('.lane-labels span'), top: positions('.city-row:first-child .city-slot'),
+      bottom: positions('.city-row:last-child .city-slot') }
+  })
+  expect(geometry.cells).toHaveLength(48)
+  for (const [index, cell] of geometry.cells.entries()) {
+    const column = index % 6 + 1
+    const row = Math.floor(index / 6) + 1
+    const xWorld = west ? column : 7 - column
+    const yWorld = west ? 9 - row : row
+    const barrierRow = west ? yWorld - 1 : yWorld
+    expect(cell).toMatchObject({
+      xWorld, yWorld, border: column === 2 || column === 4,
+      barrier: row < 8 && xWorld % 2 === barrierRow % 2,
+    })
+  }
+  for (const [index, lane] of lanes.entries()) {
+    const left = geometry.cells[index * 2].x
+    const right = geometry.cells[index * 2 + 1].x
+    for (const bank of [geometry.lanes, geometry.top, geometry.bottom]) {
+      expect(bank[index].x).toBeGreaterThan(left)
+      expect(bank[index].x).toBeLessThan(right)
+    }
+    expect(geometry.lanes[index].value).toBe(`L${lane}`)
+    expect(geometry.top[index].value).toBe(`${opponent}:${lane}`)
+    expect(geometry.top[index].y).toBeLessThan(geometry.cells[0].y)
+    expect(geometry.bottom[index].value).toBe(`${owner}:${lane}`)
+    expect(geometry.bottom[index].y).toBeGreaterThan(geometry.cells[47].y)
+  }
+  await expect(page.locator('.top-wall')).toHaveText(`${opponent} WALL`)
+  await expect(page.locator('.bottom-wall')).toHaveText(`${owner} WALL`)
+  const compass = page.getByRole('img', { name: /^World compass/ })
+  const letters = await compass.evaluate(element => {
+    const positions = [...element.children].map(child => {
+      const { x, y } = child.getBoundingClientRect()
+      return { x, y, letter: child.textContent }
+    })
+    const [left, , , , right] = positions.slice().sort((a, b) => a.x - b.x)
+    const [up, , , , down] = positions.slice().sort((a, b) => a.y - b.y)
+    return [up.letter, right.letter, down.letter, left.letter]
+  })
+  expect(letters).toEqual(west ? ['E', 'S', 'W', 'N'] : ['W', 'N', 'E', 'S'])
+  await expect(compass).toHaveAccessibleName(west ?
+    'World compass. Up East, right South, down West, left North' :
+    'World compass. Up West, right North, down East, left South')
+  return geometry
+}
+
+test('orientation projects the entire battlefield, compass, lane signals and Command previews', async ({ page }, info) => {
+  const desktop = info.project.name === 'chromium-desktop'
+  await page.setViewportSize(desktop ? { width: 1366, height: 768 } : { width: 390, height: 844 })
+  let session = aircraft21()
+  while (session.game.phase === 'RESOLUTION') session = step(session)
+  const orders = programNames(session, 'WEST', ['L1', 'Command SOUTH', 'L2', 'Infantry Deploy', 'L3', 'Command NORTH', 'END'])
+  session = { ...session, draft: { owner: 'WEST', cards: orders } }
+  await open(page, session)
+  await page.locator('[data-action="unlock"]').click()
+  await expect(page.locator('.identity')).toContainText('P2.2.1')
+  const initial = await assertOrientation(page, 'WEST')
+  await expect(page.locator('[data-slot="WEST:1"]')).toContainText('Oil Rig × 10')
+  await expect(page.locator('[data-slot="EAST:3"]')).toContainText('Oil Rig × 10')
+  for (const [view, south, north, entry] of [['WEST', '→', '←', '→'], ['EAST', '←', '→', '←']] as const) {
+    for (const lane of [1, 2, 3]) {
+      await page.getByTestId(`signal-lane-${lane}`).click()
+      await expect(page.locator('.lane-labels .preview')).toHaveText(`L${lane}`)
+      await expect(page.locator(`.cell.preview[data-lane="${lane}"]`)).toHaveCount(16)
+      await expect(page.locator('.cell.preview')).toHaveCount(16)
+    }
+    for (const [name, cell, arrow] of [
+      ['Command SOUTH', 'cell-x4-y3', south], ['Command NORTH', 'cell-x4-y3', north],
+      ['Infantry Deploy', 'cell-x4-y1', entry],
+    ]) {
+      const card = page.locator('.order-card').filter({ hasText: name }).first()
+      await card.click()
+      if (name.startsWith('Command')) await expect(card.locator('.card-mark')).toHaveText(arrow)
+      await expect(page.getByTestId(cell)).toHaveClass(/forecast-destination/)
+      await expect(page.getByTestId(cell).locator('.path-step')).toHaveText(`${arrow}1`)
+    }
+    if (view === 'WEST') {
+      await screenshot(page, `p221-${desktop ? '1366-west' : 'mobile-split'}`, info.project.name)
+      await page.getByTestId('rotate-board').click()
+      await assertOrientation(page, 'EAST')
+    } else {
+      if (desktop) await page.setViewportSize({ width: 1440, height: 900 })
+      await screenshot(page, `p221-${desktop ? '1440-east' : 'mobile-east'}`, info.project.name)
+    }
+  }
+  if (desktop) await page.setViewportSize({ width: 1366, height: 768 })
+  await page.getByTestId('rotate-board').click()
+  expect(await assertOrientation(page, 'WEST')).toEqual(initial)
+  const air = page.getByTestId('cell-x6-y3').locator('.unit')
+  await air.click()
+  await expect(air.locator('.unit-arrow')).toHaveText('←')
+  await expect(page.getByTestId('cell-x5-y3').locator('.path-step')).toHaveText('←1')
+  await expect(page.getByTestId('cell-x4-y4').locator('.path-step')).toHaveText('↑3')
+  await expect(page.getByTestId('cell-x6-y5').locator('.path-step')).toHaveText('↑6')
+  await expect(page.getByTestId('cell-x3-y3')).not.toHaveClass(/forecast-step/)
+  if (!desktop) await page.getByTestId('view-board').click()
+  await screenshot(page, `p221-${desktop ? '1366-west-aircraft' : 'mobile-board'}`, info.project.name)
+  await page.getByTestId('rotate-board').click()
+  await expect(air.locator('.unit-arrow')).toHaveText('→')
+  await expect(page.getByTestId('cell-x5-y3').locator('.path-step')).toHaveText('→1')
+  await expect(page.getByTestId('cell-x4-y4').locator('.path-step')).toHaveText('↓3')
+  if (desktop) await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByTestId('cell-x4-y6').locator('.unit').click()
+  await expect(page.getByTestId('cell-x3-y6').locator('.path-step')).toHaveText('→1')
+  await expect(page.getByTestId('cell-x2-y5').locator('.path-step')).toHaveText('↑3')
+  await expect(page.getByTestId('cell-x4-y4').locator('.path-step')).toHaveText('↑6')
+  await screenshot(page, `p221-${desktop ? '1440-east-aircraft' : 'mobile-east-aircraft'}`, info.project.name)
+
+  await page.getByTestId('commit-orders').click()
+  await expect(page.locator('.order-card')).toHaveCount(0)
+  await page.locator('[data-action="unlock"]').click()
+  await expect(page.locator('#phase-title')).toHaveText('East Orders')
+  if (!desktop) await page.getByTestId('view-split').click()
+  await assertOrientation(page, 'EAST')
+  await page.getByTestId('signal-lane-1').click()
+  await page.getByRole('button', { name: 'Before END' }).click()
+  await expect(page.locator('.lane-labels .preview')).toHaveText('L1')
+  await expect(page.locator('.cell.preview[data-lane="1"]')).toHaveCount(16)
+})
+
+test('automatic movement and historical playback keep traces and ranks aligned', async ({ page }, info) => {
+  const desktop = info.project.name === 'chromium-desktop'
+  await page.setViewportSize(desktop ? { width: 1440, height: 900 } : { width: 390, height: 844 })
+  await open(page, aircraft21())
+  const next = page.getByTestId('playback-next')
+  await expect(page.getByTestId('cell-x2-y1').locator('.unit-arrow')).toHaveText('←') // Boundary-shortened Aircraft.
+  await expect(page.getByTestId('cell-x4-y1').locator('.unit-arrow')).toHaveText('↑') // Land follows its snake.
+  await expect(page.getByTestId('cell-x6-y8').locator('.unit-arrow')).toHaveText('←') // Sea moves North.
+  await next.click()
+  await next.click()
+  await next.click()
+  const landing = page.getByTestId('cell-x6-y3')
+  const offset = await landing.locator('.unit-position').evaluate(async unit => {
+    const [animation] = unit.getAnimations()
+    animation.pause()
+    const effect = animation.effect!
+    effect.updateTiming({ easing: 'linear' })
+    animation.currentTime = Number(effect.getTiming().duration) / 2
+    await new Promise(requestAnimationFrame)
+    const waypoint = document.querySelector('[data-testid="cell-x4-y2"]')!.getBoundingClientRect()
+    const moving = unit.getBoundingClientRect()
+    return Math.hypot(moving.x + moving.width / 2 - waypoint.x - waypoint.width / 2,
+      moving.y + moving.height / 2 - waypoint.y - waypoint.height / 2)
+  })
+  expect(offset).toBeLessThan(2)
+  await expect(page.locator('#phase-title')).toHaveText('Automatic rank 3')
+  await expect(landing.locator('.unit-position')).toHaveAttribute('data-path', '0,2 -1,2 -2,2 -2,1 -1,1 0,1 0,0')
+  await expect(page.getByTestId('cell-x4-y2')).toHaveClass(/trace/)
+  await expect(page.getByTestId('cell-x3-y1')).not.toHaveClass(/trace/)
+  await screenshot(page, `p221-${desktop ? 'desktop' : 'mobile'}-resolution-flight`, info.project.name, 'allow')
+  await landing.locator('.unit-position').evaluate(unit => unit.getAnimations().forEach(animation => animation.finish()))
+  await screenshot(page, `p221-${desktop ? 'desktop' : 'mobile'}-resolution`, info.project.name)
+  await page.getByTestId('playback-previous').click()
+  await expect(page.getByTestId('cell-x6-y1').locator('.unit')).toBeVisible()
+  await page.getByTestId('rotate-board').click()
+  await next.click()
+  await expect(landing.locator('.unit-position')).toHaveAttribute('data-path', '0,-2 1,-2 2,-2 2,-1 1,-1 0,-1 0,0')
+  await expect(page.getByTestId('cell-x4-y2')).toHaveClass(/trace/)
+  await expect(page.getByTestId('cell-x5-y6').locator('.unit-arrow')).toHaveText('→')
+})
+
+test('a terminal Aircraft preview and its Surprise and City hit stay in the same lane when rotated', async ({ page }, info) => {
+  const desktop = info.project.name === 'chromium-desktop'
+  await page.setViewportSize(desktop ? { width: 1440, height: 900 } : { width: 390, height: 844 })
+  let session = stocked21(18)
+  const initialTurn = session.game.turn
+  for (let index = 0; index <= 3; index++) {
+    session = commit(session, 'WEST', programNames(session, 'WEST', index === 0 ? ['L3', 'Aircraft Deploy', 'END'] : ['END']))
+    session = commit(session, 'EAST', programNames(session, 'EAST', index === 0 ? ['L1', 'Infantry Deploy', 'END'] :
+      index === 3 ? ['L3', 'Infantry Deploy', 'END'] : ['END']))
+    while (session.game.turn === initialTurn + index && (index < 3 || session.game.phase === 'ORDER')) {
+      session = step(session)
+    }
+  }
+  await open(page, session)
+  const origin = page.getByTestId('cell-x6-y7')
+  const landing = page.getByTestId('cell-x6-y8')
+  const target = page.locator('[data-slot="EAST:3"]')
+  await origin.locator('.unit').click()
+  await expect(landing).toHaveClass(/forecast-destination/)
+  await expect(target).toHaveClass(/city-target/)
+  await expect(landing.locator('.path-step')).toHaveText('→5')
+  await page.getByTestId('rotate-board').click()
+  await expect(target).toHaveClass(/city-target/)
+  await expect(landing.locator('.path-step')).toHaveText('←5')
+  await screenshot(page, `p221-${desktop ? 'desktop' : 'mobile'}-terminal-preview`, info.project.name)
+  await page.getByTestId('playback-next').click()
+  await expect(page.locator('#phase-title')).toHaveText('Automatic rank 1')
+  await expect(landing).toHaveClass(/impact/)
+  await expect(landing.locator('.unit')).toHaveAccessibleName(/West Aircraft/)
+  await expect(target).toHaveClass(/attacked/)
+  await expect(target).toContainText('Oil Rig × 9')
+  await page.getByTestId('rotate-board').click()
+  await expect(landing).toHaveClass(/impact/)
+  await expect(target).toHaveClass(/attacked/)
+  await expect(page.locator('.city-slot.attacked')).toHaveCount(1)
+  await screenshot(page, `p221-${desktop ? 'desktop' : 'mobile'}-terminal-impact`, info.project.name)
 })

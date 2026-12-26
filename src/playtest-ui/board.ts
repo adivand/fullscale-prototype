@@ -1,23 +1,32 @@
-import { BARRIERS, BORDERS, cellKey, HEIGHT, LANES, laneOf, WIDTH } from '../engine/geometry'
+import { BARRIERS, BORDERS, cellKey, HEIGHT, LANES, laneOf, OWNERS, WIDTH } from '../engine/geometry'
 import type { Cell, Lane, Owner } from '../engine/geometry'
 import { autoMovement } from '../p21'
 import type { ViewEvent, View } from '../p21'
 import { terminal } from '../p21/combat'
 import type { Forecast } from '../p21/forecast'
 import { opponent } from '../p21/state'
+import { compassDirections, movementArrow, screenDelta, screenToWorld } from './projection'
 
 export { side } from '../city-ui/board'
 import { side } from '../city-ui/board'
 
 const barriers = new Set(BARRIERS.map(cellKey))
-const tiles = Array.from({ length: WIDTH * HEIGHT }, (_, index) => ({
-  x: index % WIDTH + 1, y: Math.floor(index / WIDTH) + 1,
+const layouts = Object.fromEntries(OWNERS.map(perspective => {
+  const tiles = Array.from({ length: WIDTH * HEIGHT }, (_, index) => {
+    const x = index % WIDTH + 1
+    const y = Math.floor(index / WIDTH) + 1
+    const cell = screenToWorld({ x, y }, perspective)
+    const right = screenToWorld({ x: x + 1, y }, perspective)
+    const below = screenToWorld({ x, y: y + 1 }, perspective)
+    return {
+      cell,
+      border: BORDERS.some(edge => edge === Math.min(cell.x, right.x)),
+      barrier: barriers.has(cellKey({ x: cell.x, y: Math.min(cell.y, below.y) })),
+    }
+  })
+  const lanes = LANES.map((_, index) => laneOf(tiles[index * 2].cell))
+  return [perspective, { tiles, lanes, compass: compassDirections(perspective) }]
 }))
-
-function direction(from: Cell, to: Cell, sign: number) {
-  if (from.x !== to.x) return (to.x - from.x) * sign > 0 ? '→' : '←'
-  return (to.y - from.y) * sign > 0 ? '↓' : '↑'
-}
 
 type BoardOptions = {
   events: ViewEvent[]; perspective: Owner; forecast?: Forecast; lane?: Lane
@@ -28,10 +37,7 @@ type BoardOptions = {
 export function board(view: View, options: BoardOptions): string {
   const { events, perspective, forecast, lane: previewLane, highlighted, showRanks, canRotate, cityTarget, invalid, diagnostic, global } = options
   const top = opponent(perspective)
-  const rotate = perspective === 'WEST'
-  const sign = rotate ? -1 : 1
-  const displayTiles = rotate ? [...tiles].reverse() : tiles
-  const lanes = rotate ? [...LANES].reverse() : LANES
+  const { tiles, lanes, compass } = layouts[perspective]
   const occupants = new Map(view.board.map(unit => [cellKey(unit.cell), unit]))
   const paths = new Map<string, Cell[]>()
   const impact = new Set<string>()
@@ -56,8 +62,9 @@ export function board(view: View, options: BoardOptions): string {
   return `<section class="board-panel panel" id="board-panel" aria-labelledby="board-title">
     <div class="panel-heading board-heading"><h2 id="board-title">Battlefield</h2>
       ${canRotate ? `<button data-action="rotate" data-testid="rotate-board" aria-label="Rotate board, ${side(perspective)} perspective"><span class="rotate-label">View · ${side(perspective)} </span>↻</button>` : ''}
-      <div class="compass" role="img" aria-label="World compass. Up ${rotate ? 'East' : 'West'}, right ${rotate ? 'North' : 'South'}, down ${rotate ? 'West' : 'East'}, left ${rotate ? 'South' : 'North'}">
-        <span>${rotate ? 'E' : 'W'}</span><span>${rotate ? 'S' : 'N'}</span><i>✦</i><span>${rotate ? 'N' : 'S'}</span><span>${rotate ? 'W' : 'E'}</span>
+      <div class="compass" role="img" aria-label="World compass. Up ${compass.up}, right ${compass.right}, down ${compass.down}, left ${compass.left}">
+        ${Object.entries(compass).map(([position, name]) => `<span class="compass-${position}">${name[0]}</span>`).join('')}
+        <i aria-hidden="true">✦</i>
       </div>
     </div>
     <div class="board-stage"><div class="board-wrap" data-perspective="${perspective}">
@@ -65,18 +72,17 @@ export function board(view: View, options: BoardOptions): string {
       <div class="wall ${top.toLowerCase()} top-wall">${top} WALL</div>
       <div class="lane-labels">${lanes.map(lane => `<span data-lane="${lane}" class="${previewLane === lane ? 'preview' : ''}">L${lane}</span>`).join('')}</div>
       <div class="board" data-home="${perspective}" role="group" aria-label="Six columns, eight rows. ${side(perspective)} Cities at bottom.">
-        ${displayTiles.map(cell => {
+        ${tiles.map(({ cell, border, barrier }) => {
           const key = cellKey(cell)
           const unit = occupants.get(key)
           const card = unit?.token
           const path = unit && paths.get(unit.token.id)
-          const shift = path?.map(point => `${(point.x - cell.x) * sign},${(point.y - cell.y) * sign}`).join(' ')
+          const shift = path?.map(point => cellKey(screenDelta(cell, point, perspective))).join(' ')
           const step = previewSteps.get(key)
           const origin = forecast && key === cellKey(forecast.origin)
           const destination = forecast && key === cellKey(forecast.destination)
           const classes = ['cell', laneOf(cell) === 2 && 'middle-lane',
-            BORDERS.some(x => x === cell.x - (rotate ? 1 : 0)) && 'border',
-            barriers.has(cellKey({ x: cell.x, y: cell.y - (rotate ? 1 : 0) })) && 'barrier',
+            border && 'border', barrier && 'barrier',
             traces.has(key) && 'trace', impact.has(key) && 'impact', previewLane === laneOf(cell) && 'preview',
             step && 'forecast-step', destination && 'forecast-destination', origin && 'forecast-origin',
             (card?.id === highlighted && highlighted || card && activeIds.has(card.id)) && 'identified',
@@ -84,7 +90,7 @@ export function board(view: View, options: BoardOptions): string {
           const rank = card && showRanks ? view.activationOrder[card.owner].indexOf(card.id) + 1 : 0
           const rankDisplay = rank && rank >= view.rank ? `<span class="board-rank" aria-label="Activation ${rank}">A${rank}</span>` : ''
           const next = card ? autoMovement(card, cell) : undefined
-          const arrow = next ? next.breach ? '⚔' : direction(cell, next.route[0], sign) : ''
+          const arrow = next ? next.breach ? '⚔' : movementArrow(cell, next.route[0], perspective) : ''
           const preceding = step && forecast ? forecast.path[step - 2] ?? forecast.origin : undefined
           return `<div class="${classes.filter(Boolean).join(' ')}" data-testid="cell-x${cell.x}-y${cell.y}" data-x="${cell.x}" data-y="${cell.y}" data-lane="${laneOf(cell)}">
             ${card ? `<div class="unit-position"${shift ? ` data-path="${shift}"` : ''}>
@@ -95,7 +101,7 @@ export function board(view: View, options: BoardOptions): string {
                 <span class="unit-arrow" aria-label="${next?.breach ? 'City attack' : 'Next movement direction'}">${arrow}</span>
               </button></div>` : ''}
             ${rankDisplay}
-            ${step && preceding ? `<span class="path-step">${direction(preceding, cell, sign)}${step}</span>` : ''}
+            ${step && preceding ? `<span class="path-step">${movementArrow(preceding, cell, perspective)}${step}</span>` : ''}
           </div>`
         }).join('')}
       </div>

@@ -4,12 +4,15 @@ import { advance, commitOrders, createGame, replay, RULES_VERSION, validateProgr
 import type { Command, Game } from './index'
 
 export { reorder } from '../p2/session'
+export const GAME_VERSION = 'P2.2.1'
 export const SAVE_KEY = 'fullscale.p21.session'
 export const SAVE_LIMIT = 4_000_000
 export const IMPORT_LIMIT = 16_000_000
 export type Match = {
   schema: 1
-  gameVersion: typeof RULES_VERSION
+  gameVersion: typeof GAME_VERSION | typeof RULES_VERSION
+  // Resolved commands from a pre-patch save retain the original Aircraft trace.
+  legacyAircraftCommands?: number
   rulesVersion: typeof RULES_VERSION
   id: string
   seed: number
@@ -32,7 +35,7 @@ const frame = ({ turn, beat, rank, phase, eventLog }: Game, commands: number): F
 
 export function newSession(seed: number, id = crypto.randomUUID(), now = Date.now()): Session {
   const game = createGame(seed)
-  return { game, frames: [frame(game, 0)], match: { schema: 1, gameVersion: RULES_VERSION, rulesVersion: RULES_VERSION,
+  return { game, frames: [frame(game, 0)], match: { schema: 1, gameVersion: GAME_VERSION, rulesVersion: RULES_VERSION,
     id, seed, startedAt: now, updatedAt: now, status: 'active', commands: [] } }
 }
 
@@ -61,6 +64,11 @@ export function commit(session: Session, owner: Owner, cards: readonly string[],
   return { match: appended(session, game, { type: 'commit', owner, orders }, now), game, frames: session.frames, undoOwner: owner }
 }
 
+function replayMatch(match: Match, count = match.commands.length, onFrame?: Parameters<typeof replay>[2]) {
+  const legacyCommands = match.gameVersion === RULES_VERSION ? match.commands.length : match.legacyAircraftCommands
+  return replay(match.seed, match.commands.slice(0, count), onFrame, legacyCommands)
+}
+
 export function undo(session: Session, now = Date.now()): Session {
   const owner = session.undoOwner
   const last = session.match.commands.at(-1)
@@ -68,7 +76,7 @@ export function undo(session: Session, now = Date.now()): Session {
     throw new Error('This commitment is locked')
   }
   const commands = session.match.commands.slice(0, -1)
-  const game = replay(session.match.seed, commands)
+  const game = replayMatch(session.match, commands.length)
   return { game, frames: session.frames, draft: { owner, cards: last.orders },
     match: { ...session.match, updatedAt: Math.max(session.match.updatedAt, now), commands } }
 }
@@ -77,13 +85,17 @@ export function step(session: Session, now = Date.now()): Session {
   if (session.match.status !== 'active') throw new Error('Match is closed')
   const game = advance(session.game)
   const match = appended(session, game, { type: 'advance' }, now)
+  if (match.gameVersion === RULES_VERSION) {
+    match.gameVersion = GAME_VERSION
+    match.legacyAircraftCommands = session.match.commands.length
+  }
   return { game, match, frames: [...session.frames, frame(game, match.commands.length)] }
 }
 
 export function historicalState(session: Session, index: number): Game {
   const selected = session.frames[index]
   if (!selected) throw new Error('Unknown replay position')
-  return replay(session.match.seed, session.match.commands.slice(0, selected.commands))
+  return replayMatch(session.match, selected.commands)
 }
 
 export function archive(session: Session, now = Date.now()): Match {
@@ -121,21 +133,29 @@ function parseCommand(value: unknown): Command {
 }
 
 export function readMatch(value: unknown): Session {
-  if (!object(value) || value.schema !== 1 || value.gameVersion !== RULES_VERSION || value.rulesVersion !== RULES_VERSION ||
+  if (!object(value) || value.schema !== 1 || (value.gameVersion !== RULES_VERSION && value.gameVersion !== GAME_VERSION) ||
+      value.rulesVersion !== RULES_VERSION ||
       typeof value.id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.id) ||
       typeof value.seed !== 'number' || !timestamp(value.startedAt) || !timestamp(value.updatedAt) ||
       value.updatedAt < value.startedAt || !Array.isArray(value.commands) || value.commands.length > 100_000 ||
       (value.status !== 'active' && value.status !== 'abandoned' && value.status !== 'completed') ||
       (value.status === 'active' ? value.endedAt !== undefined :
         !timestamp(value.endedAt) || value.endedAt !== value.updatedAt)) {
-    throw new Error('Invalid or incompatible P2.1 match')
+    throw new Error('Invalid or incompatible FULLSCALE match')
+  }
+  const legacy = value.legacyAircraftCommands
+  if (legacy !== undefined && (value.gameVersion !== GAME_VERSION || typeof legacy !== 'number' ||
+      !Number.isSafeInteger(legacy) || legacy < 1 || legacy >= value.commands.length ||
+      !object(value.commands[legacy]) || value.commands[legacy].type !== 'advance')) {
+    throw new Error('Invalid Aircraft rules transition')
   }
   const commands = value.commands.map(parseCommand)
-  const match: Match = { schema: 1, gameVersion: RULES_VERSION, rulesVersion: RULES_VERSION,
+  const match: Match = { schema: 1, gameVersion: value.gameVersion, rulesVersion: RULES_VERSION,
+    ...(legacy === undefined ? {} : { legacyAircraftCommands: legacy }),
     id: value.id, seed: value.seed, startedAt: value.startedAt, updatedAt: value.updatedAt,
     status: value.status, endedAt: value.endedAt as number | undefined, commands }
   const frames: Frame[] = []
-  const game = replay(match.seed, commands, (state, count) => frames.push(frame(state, count)))
+  const game = replayMatch(match, commands.length, (state, count) => frames.push(frame(state, count)))
   if (Boolean(game.result) !== (match.status === 'completed')) throw new Error('Match status disagrees with its actions')
   return { match, game, frames }
 }

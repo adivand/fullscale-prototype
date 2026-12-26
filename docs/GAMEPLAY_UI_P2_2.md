@@ -2,6 +2,12 @@
 
 P2.2 presents the P2.1 game engine in a viewport-sized shell. It uses the existing GitHub Pages base path and P2.1 save and match formats. Earlier rules and the P1.0 and P2.0 apps are available through their original routes. The previous P2.1 interface is in commit `967b6e7`.
 
+## P2.2.1 correction
+
+- West sees lanes L1, L2, L3 from left to right, with East at the top and North at the left. East sees L3, L2, L1, with West at the top and North at the right. Each player’s City stacks appear at the bottom in their own view.
+- An automatic Aircraft flight swings up to two cells North in its first leg and returns the same distance South in its second leg. Each leg advances one row toward the opponent when space allows. Forecasts and resolution use the same world path. Commands and deployment remain separate movements.
+- Previously resolved events use the Aircraft path from their original game version, even after a saved match is resumed. New activations use the corrected path. The board projection applies to both live and historical views.
+
 ## Programming
 
 - Wide or landscape viewports place the battlefield and Orders side by side. The board fits both the width and height left after allocating the City banks, Walls and lane labels.
