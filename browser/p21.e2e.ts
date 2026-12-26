@@ -220,8 +220,8 @@ test('live autoplay keeps the board in view between beats', async ({ page }) => 
     expect(after.top).toBeLessThan(after.height)
     expect(after.bottom).toBeGreaterThan(0)
     expect(after.scroll).toBe(0)
-    expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1)
-    expect(Math.abs(after.bottom - before.bottom)).toBeLessThanOrEqual(1)
+    expect(Math.abs(after.top - before.top), phase).toBeLessThanOrEqual(1)
+    expect(Math.abs(after.bottom - before.bottom), phase).toBeLessThanOrEqual(1)
   }
 })
 

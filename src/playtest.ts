@@ -212,7 +212,7 @@ function render(focus?: 'phase' | 'autoplay' | HTMLButtonElement) {
   const undoable = !replaying && !!session.undoOwner
   const heading = view.result ? 'Match complete' : phase === 'programming' ? 'Programming' :
     phase === 'handoff' ? 'Private handoff' : replaying ? 'Replay' :
-    view.phase === 'RESOLUTION' ? 'Automatic movement' : 'Reveal orders'
+    view.phase === 'RESOLUTION' ? 'Auto movement' : 'Reveal orders'
   const score = elementFrom(scoreboard(view, heading, draft?.owner))
   if (!status.firstElementChild?.isEqualNode(score)) status.replaceChildren(score)
   let grid = app.querySelector<HTMLElement>('.game-grid')

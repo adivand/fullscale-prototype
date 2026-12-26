@@ -313,8 +313,8 @@ textarea { width: 100%; resize: vertical; font: .75rem var(--mono); }
   .game-shell .scoreboard { justify-content: stretch; grid-template-columns: 1.02fr 1fr 1fr; gap: .25rem; }
   .game-shell .turn-block, .game-shell .siege-score .score { padding: .18rem .13rem; column-gap: .3rem; }
   .game-shell .score b { flex-basis: 100%; line-height: 1; }
-  .game-shell .turn-block { align-content: center; row-gap: .1rem; }
-  .game-shell .turn-block strong { font-size: .66rem; }
+  .game-shell .turn-block { flex-direction: column; flex-wrap: nowrap; align-content: center; row-gap: .1rem; }
+  .game-shell .turn-block strong { font-size: .66rem; line-height: 1.2; }
 }
 @media (max-width: 49.999rem), (max-height: 33.999rem) and (orientation: portrait) {
   .game-shell #app:not([data-view=desktop]) .game-grid {
@@ -427,7 +427,7 @@ textarea { width: 100%; resize: vertical; font: .75rem var(--mono); }
 
 @media (max-width: 32rem) and (max-height: 42rem) {
   .game-shell #app:not([data-view=desktop]) .game-grid:not([data-phase=programming]) {
-    grid-template-rows: minmax(10rem, 1fr) minmax(0, 13.1rem);
+    grid-template-rows: minmax(10rem, 1fr) minmax(0, 13.75rem);
   }
   .game-shell .game-grid:not([data-phase=programming]) .board-panel {
     position: relative;
@@ -444,6 +444,19 @@ textarea { width: 100%; resize: vertical; font: .75rem var(--mono); }
   }
   .game-shell .game-grid:not([data-phase=programming]) .forecast-caption:has(button) { display: flex; }
   .game-shell .resolution .effects { min-height: 1.25em; max-height: 1.25em; }
-  .game-shell .resolution .pair > div { min-height: 0; padding-block: .18rem; }
+  .game-shell .resolution .pair > div {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: .35rem;
+    align-items: baseline;
+    min-height: 0;
+    padding-block: .18rem;
+  }
+  .game-shell .resolution .pair small { grid-column: 2; }
+  .game-shell .resolution-tools {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .game-shell .resolution-tools button[data-action=history] { grid-column: 1 / -1; }
   .game-shell .resolution-heading { min-height: 1.25rem; }
 }
