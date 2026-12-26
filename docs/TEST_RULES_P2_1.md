@@ -2,6 +2,19 @@
 
 FULLSCALE is a two-player, same-device strategy game. West and East privately program cards, reveal paired Actions, and automatically activate surviving Troops. Destroy all three opposing Cities to win. These rules specify P2.1. Confirmed FULLSCALE mechanics and retained prototype conventions are identified below.
 
+## North–South wraparound (BRD-015, December 25, 2026)
+
+North and South connect L1 and L3 for all legal lateral movement, including Commands and automatic moves. South from x=6 enters x=1. North from x=1 enters x=6. Each crossing costs one movement step and preserves y. Complete the full lateral distance and apply forward movement normally. Resolve contact at the wrapped endpoint and use its lane for any eligible attack. Crossing alone causes no failure, destruction or extra attack. East and West City Walls never wrap. Land and Push retain their snake routes.
+
+For a horizontal displacement dx, use `x′ = 1 + mod(x − 1 + dx, 6)` with nonnegative modulo. Apply it to each leg. The active Signal stays unchanged.
+
+**Acceptance examples**
+
+- Sea Command SOUTH from (6,4) lands at (1,4). NORTH from (1,4) lands at (6,4).
+- Air Command SOUTH from (6,4) lands at (2,4). NORTH from (1,4) lands at (5,4).
+- West Sea from (1,6) auto-moves to (6,8). If it survives contact, it attacks L3 once.
+- West Air flies (1,3) → (5,4) → (1,5). East Air flies (2,6) → (6,5) → (2,4). Check the midpoint even when the final column is unchanged.
+
 ## Board and pieces
 
 The playable grid is six columns by eight rows. Coordinates are one-based. World North decreases x, South increases x, West decreases y and East increases y. West moves forward toward increasing y and East toward decreasing y. Lane 1 uses x=1–2, Lane 2 x=3–4 and Lane 3 x=5–6. A Border separates lanes, a Barrier defines the snake within a lane, a Wall marks the end of the board, and a Boundary marks the outside North or South edge. Rotation changes the view by 180° and leaves world coordinates, labels, lane IDs and movement rules intact.
@@ -42,21 +55,21 @@ Draw Card immediately adds a card to its owner's hand, outside the committed sta
 3. In each Order beat, scan each remaining program past any lane Signals until an Action or END is reached. Record the signals. Reveal the next actual Action from each side together. END does not take an Action beat. One player can keep playing after the other stops. Once both stop, freeze the automatic schedule.
 4. Resolve paired automatic activations from front to back in the frozen order. After the last pair, expire unspent Resources and start the next turn, unless victory has already ended the match.
 
-Commitment accepts any legal permutation even when its Actions cost more than the current Resources. The estimate counts costed Actions above END, including ones that might fail. Resolve affordability and target legality per Action on the shared pre-beat snapshot. Missing lanes, missing Command targets, off-board Commands and insufficient Resources fail for free and stay in hand. A later cheaper Action may succeed. Both players pay for accepted Actions. Independent instructions and construction apply before contact and City attacks that beat. An accepted movement or deployment can be blocked or destroyed without a refund. There are no automatic turn-number grants, carryover, or Simple Counter effects.
+Commitment accepts any legal permutation even when its Actions cost more than the current Resources. The estimate counts costed Actions above END, including ones that might fail. Resolve affordability and target legality per Action on the shared pre-beat snapshot. Missing lanes, missing Command targets, illegal Land retreats and insufficient Resources fail for free and stay in hand. A later cheaper Action may succeed. Both players pay for accepted Actions. Independent instructions and construction apply before contact and City attacks that beat. An accepted movement or deployment can be blocked or destroyed without a refund. There are no automatic turn-number grants, carryover, or Simple Counter effects.
 
 ## Orders and geometry
 
 Deploy sets the token at index 1 of the chosen lane on its owner route. Index 0 is a visual entry point. Deployment contact is at the index-1 cell. If an accepted deployment is blocked without destruction, its card is still staged and the token never occupies the board. Surviving newly deployed Troops are eligible for automatic activation that turn.
 
-Command selects the friendly Troop of greatest owner-route progress in the selected lane, regardless of type. Land SOUTH advances one index, Land NORTH retreats one index. Sea NORTH and SOUTH change x by −1 and +1, respectively. Air NORTH and SOUTH change x by −2 and +2. Sea and Air Commands preserve y, may cross a Border, and have contact only at the destination. Land NORTH off the home end and off-grid Sea or Air Commands fail. A Land SOUTH Command at either enemy terminal-row cell attacks in place once. A Land SOUTH Command arriving on that row can attack after surviving contact. Only a qualifying forward Land Command or a friendly Push that crosses into the enemy terminal row can produce an Order Phase City attack. Ordinary Deploy, lateral Commands, Instructions, Constructs, failed movement and passive presence do not grant Order attacks.
+Command selects the friendly Troop of greatest owner-route progress in the selected lane, regardless of type. Land SOUTH advances one index, Land NORTH retreats one index. Sea NORTH and SOUTH change x by −1 and +1, respectively. Air NORTH and SOUTH change x by −2 and +2. Sea and Air Commands preserve y, may cross a Border, and have contact only at the destination. Land NORTH off the home end fails. Sea and Air Commands wrap across North and South. A Land SOUTH Command at either enemy terminal-row cell attacks in place once. A Land SOUTH Command arriving on that row can attack after surviving contact. Only a qualifying forward Land Command or a friendly Push that crosses into the enemy terminal row can produce an Order Phase City attack. Ordinary Deploy, lateral Commands, Instructions, Constructs, failed movement and passive presence do not grant Order attacks.
 
 ## Automatic activation and movement
 
 Freeze each owner's Troop IDs when Resolution starts. Sort by decreasing owner-route progress, ascending lane, then ascending stable token ID. Pair the West and East Troops at each rank. Each eligible ID activates at most once. Destroyed Troops are skipped. Displaced Troops act from their actual current location at their scheduled rank.
 
 - Land advances up to two positions along its owner route, stopping at the first position on the enemy terminal row.
-- Sea shifts one cell North, or one cell South from x=1, then advances up to two forward rows. It may change lanes.
-- Air — One atomic flight has two legs for both players. First move one row toward the opponent and two cells North. Then move one more row toward the opponent and two cells South. At the North boundary, shorten both lateral shifts equally to stay on the board. From one row away, land on the terminal row at the original x. If already there, attack once in place. Check the midpoint as well as the landing cell. West flies (4,3) → (2,4) → (4,5). East flies (4,6) → (2,5) → (4,4). The midpoint is a waypoint within the same activation.
+- Sea shifts one cell North (x=1 wraps to x=6), then advances up to two forward rows. It may change lanes.
+- Air — One atomic flight has two legs for both players. First move one row toward the opponent and two cells North. Then move one more row toward the opponent and two cells South. Wrap each two-cell lateral leg across the North or South edge without shortening it. From one row away, land on the terminal row at the original x. If already there, attack once in place. Check the midpoint as well as the landing cell. West flies (4,3) → (2,4) → (4,5). East flies (4,6) → (2,5) → (4,4). The midpoint is a waypoint within the same activation.
 
 The terminal row is y=8 for West and y=1 for East. Both cells of each lane on that row qualify for every Troop type. Starting on the terminal row ends the activation with one stationary City-stack attack. Reaching it by automatic motion stops at the legal destination, resolves contact, and gives one attack if the Troop survives. Excess forward motion is discarded. The route drawn on screen can include multiple transit cells. Only the endpoint and direct swaps interact with occupancy. Air returning to original x is part of reaching its atomic endpoint.
 
