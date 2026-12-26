@@ -165,9 +165,9 @@ export function commandDestination(owner: Owner, type: Military, cell: Cell, dir
   return inBounds(next) ? next : undefined
 }
 
-export function autoMovement(token: Pick<Troop, 'owner' | 'type'>, cell: Cell) {
+export function autoMovement(token: Pick<Troop, 'owner' | 'type'>, cell: Cell, legacyAircraft = false) {
   if (terminal(token, cell)) return { breach: true } as const
-  const move = automaticMove(token.owner, token.type, cell)
+  const move = automaticMove(token.owner, token.type, cell, legacyAircraft ? 3 : 2)
   if (move.breach) return move
   let path = move.route.flatMap((point, index, steps) => {
     const previous = steps[index - 1] ?? cell
@@ -307,7 +307,7 @@ function revealBeat(game: Game): void {
   }
 }
 
-function autoRank(game: Game): void {
+function autoRank(game: Game, legacyAircraft: boolean): void {
   const moves: Move[] = []
   const attacks: Attack[] = []
   const troops = boardTroops(game)
@@ -321,7 +321,7 @@ function autoRank(game: Game): void {
     }
     const { token, cell } = unit
     record(game, { type: 'ACTIVATE', tokenId: token.id })
-    const move = autoMovement(token, cell)
+    const move = autoMovement(token, cell, legacyAircraft)
     if (move.breach) attacks.push({ tokenId: token.id, cell })
     else moves.push({
       tokenId: token.id, origin: cell, destination: move.destination, path: move.route, terminalAttack: true,
@@ -330,12 +330,12 @@ function autoRank(game: Game): void {
   resolveContact(game, moves, attacks)
 }
 
-function advanceInPlace(game: Game): void {
+function advanceInPlace(game: Game, legacyAircraft = false): void {
   if (game.phase === 'FINISHED') throw new Error('Match finished')
   if (game.phase === 'ORDER') {
     if (OWNERS.some(owner => !game.players[owner].committedOrders)) throw new Error('Both players must commit')
     revealBeat(game)
-  } else if (OWNERS.some(owner => game.rank < game.activationOrder[owner].length)) autoRank(game)
+  } else if (OWNERS.some(owner => game.rank < game.activationOrder[owner].length)) autoRank(game, legacyAircraft)
   else {
     record(game, { type: 'CLEANUP', unused: { WEST: game.players.WEST.resources, EAST: game.players.EAST.resources } })
     for (const owner of OWNERS) game.players[owner].resources = 0
@@ -349,12 +349,14 @@ export function advance(game: Game): Game {
   return next
 }
 
-export function replay(seed: number, commands: readonly Command[], onFrame?: (game: Game, count: number) => void): Game {
+export function replay(
+  seed: number, commands: readonly Command[], onFrame?: (game: Game, count: number) => void, legacyAircraftCommands = 0,
+): Game {
   const game = createGame(seed)
   onFrame?.(game, 0)
   commands.forEach((command, index) => {
     if (command.type === 'advance') {
-      advanceInPlace(game)
+      advanceInPlace(game, index < legacyAircraftCommands)
       onFrame?.(game, index + 1)
     } else {
       const expected = OWNERS.find(owner => !game.players[owner].committedOrders)

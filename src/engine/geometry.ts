@@ -62,7 +62,8 @@ export function manualDestination(owner: Owner, type: Military, cell: Cell, dire
 
 export type AutoMove = { breach: true } | { breach: false; destination: Cell; route: readonly Cell[] }
 
-export function automaticMove(owner: Owner, type: Military, cell: Cell): AutoMove {
+// P1 and P2.0 keep their original three-cell Aircraft sweep.
+export function automaticMove(owner: Owner, type: Military, cell: Cell, aircraftSweep: 2 | 3 = 3): AutoMove {
   if (type === 'LAND') {
     const path = route(owner, laneOf(cell))
     const index = progress(owner, cell)
@@ -76,7 +77,7 @@ export function automaticMove(owner: Owner, type: Military, cell: Cell): AutoMov
   const direction = owner === 'WEST' ? 1 : -1
   const firstRow = cell.y + direction
   const lastRow = firstRow === wall ? wall : firstRow + direction
-  const north = type === 'SEA' ? (cell.x === 1 ? 2 : cell.x - 1) : Math.max(1, cell.x - 3)
+  const north = type === 'SEA' ? (cell.x === 1 ? 2 : cell.x - 1) : cell.x - Math.min(aircraftSweep, cell.x - 1)
   const landing = { x: type === 'SEA' ? north : cell.x, y: lastRow }
   const steps = [{ x: north, y: cell.y }, { x: north, y: firstRow }]
   if (type === 'AIR') steps.push({ x: cell.x, y: firstRow })

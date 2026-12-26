@@ -4,7 +4,12 @@ import type { Session } from '../src/p21/session'
 
 export function programNames(session: Session, owner: Owner, names: string[]) {
   const hand = session.game.players[owner].hand
-  const prefix = names.map(name => hand.find(id => session.game.cardRegistry[id].name === name)!)
+  const prefix: string[] = []
+  for (const name of names) {
+    const id = hand.find(id => !prefix.includes(id) && session.game.cardRegistry[id].name === name)
+    if (!id) throw new Error(`${owner} does not hold ${name}`)
+    prefix.push(id)
+  }
   return [...prefix, ...hand.filter(id => !prefix.includes(id))]
 }
 
@@ -49,5 +54,17 @@ export function stocked21(size: 8 | 10 | 15 | 18, withTroops = false): Session {
     }
     while (session.game.phase === 'ORDER') session = step(session, 1000 + turn)
   }
+  return session
+}
+
+// Deploy a mixed battlefield using ordinary plays so the browser can restore and replay it.
+export function aircraft21(): Session {
+  let session = stocked21(18)
+  const turn = session.game.turn
+  session = commit(session, 'WEST', programNames(session, 'WEST',
+    ['L1', 'Aircraft Deploy', 'L2', 'Infantry Deploy', 'L3', 'Aircraft Deploy', 'END']), 1000 + turn)
+  session = commit(session, 'EAST', programNames(session, 'EAST',
+    ['L1', 'Infantry Deploy', 'L2', 'Aircraft Deploy', 'L3', 'Patrol Boat Deploy', 'END']), 1000 + turn)
+  while (session.game.phase === 'ORDER') session = step(session, 1000 + turn)
   return session
 }

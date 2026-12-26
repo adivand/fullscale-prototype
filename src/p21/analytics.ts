@@ -1,6 +1,6 @@
 import { LANES, OWNERS } from '../engine/geometry'
 import type { Military, Owner } from '../engine/geometry'
-import { createGame, gameView, RULES_VERSION } from './index'
+import { createGame, gameView } from './index'
 import type { Game } from './index'
 import { IMPORT_LIMIT, readMatch } from './session'
 import type { Session } from './session'
@@ -181,7 +181,7 @@ export function exportMarkdown(session: Session) {
   const completed = session.match.status === 'completed'
   const events = completed ? session.game.eventLog : gameView(session.game).log
   const stats = completed ? statistics(session.game) : undefined
-  const lines = [`# FULLSCALE ${RULES_VERSION} · Match ${summary.matchId}`, '',
+  const lines = [`# FULLSCALE ${summary.gameVersion} · Match ${summary.matchId}`, '',
     `Status **${summary.status}** · Winner **${summary.winner ?? '—'}**`,
     `Turn ${summary.turns} · Duration ${Math.round(summary.durationMs / 1000)} seconds`, '']
   if (stats) {

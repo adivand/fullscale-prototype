@@ -1,7 +1,7 @@
 import './style.css'
 import './city-ui/city.css'
 import './playtest-ui/playtest.css'
-import { OWNERS } from './engine/geometry'
+import { HEIGHT, OWNERS, WIDTH } from './engine/geometry'
 import type { Owner } from './engine/geometry'
 import { analyzeProgram, gameView, validateProgram } from './p21'
 import type { ViewEvent } from './p21'
@@ -195,7 +195,7 @@ function render(focus?: 'phase' | 'autoplay' | HTMLButtonElement) {
     if (screen === 'history') renderHistory()
     else {
       app.innerHTML = `<section class="panel history-panel"><h2>Saved match unavailable</h2>
-        <p class="storage-notice" role="status"></p><button class="primary" data-action="new">New P2.2 Game</button></section>`
+        <p class="storage-notice" role="status"></p><button class="primary" data-action="new">New P2.2.1 Game</button></section>`
       report(notice)
     }
     return
@@ -234,7 +234,7 @@ function render(focus?: 'phase' | 'autoplay' | HTMLButtonElement) {
   else grid.prepend(battlefield)
 
   const column = grid.querySelector<HTMLElement>('.command-column')!
-  const panel = elementFrom(draft && context ? program(draft.owner, context.budget, selection, context.resources) :
+  const panel = elementFrom(draft && context ? program(draft.owner, context.budget, selection, context.resources, perspective) :
     phase === 'handoff' && player ? handoffPanel(player, undoable) :
     resolutionPanel(view, events, { index, frames: session.frames.length, playing, undo: undoable,
       history: replaying, replay: screen === 'replay' }))
@@ -282,10 +282,13 @@ function revealSelectedRow() {
 
 function animatePaths(events: ViewEvent[]) {
   if (!events.some(event => event.type === 'MOVE' || event.type === 'PUSH')) return
-  for (const unit of app.querySelectorAll<HTMLElement>('.unit-position[data-path]')) {
+  const board = app.querySelector<HTMLElement>('.board')!
+  const cellWidth = board.clientWidth / WIDTH
+  const cellHeight = board.clientHeight / HEIGHT
+  for (const unit of board.querySelectorAll<HTMLElement>('.unit-position[data-path]')) {
     const shifts = unit.dataset.path!.split(' ').map(point => {
       const [x, y] = point.split(',').map(Number)
-      return { transform: `translate(${x * 100}%, ${y * 100}%)` }
+      return { transform: `translate(${x * cellWidth}px, ${y * cellHeight}px)` }
     })
     unit.animate(shifts, { duration: Math.min(720, 115 * shifts.length), easing: 'ease-out' })
   }
@@ -575,9 +578,9 @@ async function handleButton(button: HTMLButtonElement) {
     return
   }
   if (action === 'new' || action === 'reset') {
-    displayDialog(`<h2 id="dialog-title">${action === 'reset' ? 'Restart with the same shuffle?' : 'Start a new P2.2 game?'}</h2>
+    displayDialog(`<h2 id="dialog-title">${action === 'reset' ? 'Restart with the same shuffle?' : 'Start a new P2.2.1 game?'}</h2>
       <p class="muted">The current match will be saved in Match History.</p>
-      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button class="primary" value="${action}">${action === 'reset' ? 'Reset match' : 'New P2.2 Game'}</button></div>`)
+      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button class="primary" value="${action}">${action === 'reset' ? 'Reset match' : 'New P2.2.1 Game'}</button></div>`)
     return
   }
   if (action === 'history') return openHistory(screen === 'replay' ? inspectedKey : current?.match.id)

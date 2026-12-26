@@ -5,6 +5,7 @@ import type { Card, View, ViewEvent } from '../p21'
 import type { Forecast } from '../p21/forecast'
 import { side } from './board'
 import { describeEvents } from './events'
+import { cardinalArrow } from './projection'
 import { viewSwitcher } from './shell'
 
 export function scoreboard(view: View, phase: string, owner?: Owner): string {
@@ -18,12 +19,12 @@ export function scoreboard(view: View, phase: string, owner?: Owner): string {
   </section>`
 }
 
-function mark(card: Card) {
+function mark(card: Card, perspective: Owner) {
   const { action } = card
   switch (action.kind) {
     case 'SIGNAL': return action.signal === 'END' ? '■' : '⊕'
     case 'DEPLOY': return { LAND: '◆', SEA: '≈', AIR: '▲' }[action.troop.type]
-    case 'COMMAND': return action.direction === 'NORTH' ? '←' : '→'
+    case 'COMMAND': return cardinalArrow(action.direction === 'NORTH' ? 'North' : 'South', perspective)
     case 'CONSTRUCT': return '⬢'
     case 'INSTRUCTION': return '+'
   }
@@ -45,7 +46,7 @@ function cardSelector(card: Card) {
   }
 }
 
-export function program(owner: Owner, budget: ReturnType<typeof analyzeProgram>, selection: string, resources: number): string {
+export function program(owner: Owner, budget: ReturnType<typeof analyzeProgram>, selection: string, resources: number, perspective: Owner): string {
   const index = budget.rows.findIndex(({ card }) => card.id === selection)
   const endIndex = budget.rows.findIndex(({ card }) => card.action.kind === 'SIGNAL' && card.action.signal === 'END')
   const count = budget.rows.slice(0, endIndex).filter(({ card }) => card.action.kind !== 'SIGNAL').length
@@ -58,7 +59,7 @@ export function program(owner: Owner, budget: ReturnType<typeof analyzeProgram>,
     return `<li class="${signal === 'END' ? 'end-card' : reserved ? 'reserve-card' : signal ? 'signal-card' : ''}"
       data-card-row="${id}" ${accent ? `data-lane="${accent}"` : ''}>
       <button class="order-card" data-action="select" data-value="${id}" data-testid="${cardSelector(card)}" data-card-id="${id}" aria-pressed="${selection === id}">
-        <span class="card-index">${index + 1}</span><span class="card-mark" aria-hidden="true">${mark(card)}</span>
+        <span class="card-index">${index + 1}</span><span class="card-mark" aria-hidden="true">${mark(card, perspective)}</span>
         <span class="card-label"><strong>${card.name}${signal === 'END' ? '<small>Reserve below</small>' : ''}</strong></span>
         <span class="card-target">${target}</span>
         <span class="card-cost">${action.kind !== 'SIGNAL' ? `${action.cost} R` : ''}</span>

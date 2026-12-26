@@ -3,6 +3,7 @@ import { cellKey, HEIGHT, LANES, OWNERS, pathStep, route } from '../src/engine/g
 import type { Cell, Military, Owner } from '../src/engine/geometry'
 import { advance, analyzeProgram, autoMovement, commandDestination, commitOrders, createGame, prepare, slotKey } from '../src/p21'
 import type { Game } from '../src/p21'
+import { forecastCard, forecastTroop } from '../src/p21/forecast'
 import { resolveContact, terminal } from '../src/p21/combat'
 import type { Move } from '../src/p21/combat'
 import { boardTroops, opponent } from '../src/p21/state'
@@ -141,6 +142,74 @@ describe('P2.1 simultaneous combat and terminal rows', () => {
         if (!air.breach) expect(new Set([cell, ...air.route].map(cellKey)).size).toBe(air.route.length + 1)
       }
       for (const type of ['LAND', 'SEA', 'AIR'] as const) expect(autoMovement({ owner, type }, { x, y: row })).toEqual({ breach: true })
+    }
+  })
+
+  it.each([
+    ['WEST', 4, 3, 2, 4, 5], ['WEST', 6, 2, 4, 3, 4],
+    ['EAST', 4, 6, 2, 5, 4], ['EAST', 6, 7, 4, 6, 5],
+    ['WEST', 1, 3, 1, 4, 5], ['EAST', 2, 6, 1, 5, 4],
+    ['WEST', 3, 3, 1, 4, 5],
+  ] as const)('flies North first for %s from (%i,%i)', (owner, x, y, north, middle, final) => {
+    const origin = position(x, y)
+    const move = autoMovement({ owner, type: 'AIR' }, origin)
+    const northSteps = Array.from({ length: x - north }, (_, i) => position(x - i - 1, y))
+    const returnSteps = Array.from({ length: x - north }, (_, i) => position(north + i + 1, middle))
+    expect(move).toEqual({ breach: false, destination: position(x, final),
+      route: [...northSteps, position(north, middle), ...returnSteps, position(x, final)] })
+  })
+
+  it.each(OWNERS)('resolves a single atomic Aircraft activation and City hit for %s near terminal', owner => {
+    const wall = owner === 'WEST' ? 8 : 1
+    const forward = owner === 'WEST' ? 1 : -1
+    const other = opponent(owner)
+    for (const distance of [0, 1, 2]) {
+      const origin = position(6, wall - forward * distance)
+      const destination = position(6, wall)
+      const game = createGame(0)
+      const air = addTroop(game, owner, 'air', origin, 'AIR', 3)
+      const midpoint = position(4, origin.y + forward)
+      if (distance) addTroop(game, other, 'transit', midpoint, 'LAND', 9)
+      const slot = slotKey(other, 3)
+      game.tokenRegistry.rig = { id: 'rig', owner: other, kind: 'INFRASTRUCTURE', name: 'Oil Rig', production: 1 }
+      game.citySlots[slot].push('rig')
+      // Isolate this scheduled rank so an enemy at the midpoint is stationary.
+      game.phase = 'RESOLUTION'
+      game.activationOrder[owner] = [air.id]
+      const forecast = forecastTroop(game, air, origin)
+      const next = advance(game)
+      const events = next.eventLog.slice(game.eventLog.length)
+      expect(forecast).toMatchObject({ destination, citySlot: slot, collision: undefined })
+      expect(next.board[cellKey(destination)]).toBe(air.id)
+      expect(next.citySlots[slot]).toEqual([other + '-CITY-3'])
+      expect(events.filter(event => event.type === 'ACTIVATE')).toMatchObject([{ tokenId: air.id }])
+      expect(events.filter(event => event.type === 'CITY_ATTACK')).toMatchObject([{ tokenId: air.id, slot }])
+      expect(events.filter(event => event.type === 'MOVE')).toHaveLength(Number(distance > 0))
+      expect(events.some(event => event.type === 'CLASH' || event.type === 'SURPRISE')).toBe(false)
+      expect(advance(next).eventLog.filter(event => event.type === 'ACTIVATE')).toHaveLength(1)
+      if (distance) {
+        expect(next.board[cellKey(midpoint)]).toBe('transit')
+        expect(forecast.path).toContainEqual(midpoint)
+        expect(events.filter(event => event.type === 'INTENT')).toMatchObject([{ path: forecast.path, destination }])
+      } else expect(forecast.path).toEqual([])
+    }
+  })
+
+  it.each(OWNERS)('keeps %s Aircraft Commands lateral and deployment on its own entry row', owner => {
+    const game = createGame(0)
+    const origin = position(4, 4)
+    addTroop(game, owner, 'air', origin, 'AIR', 3)
+    for (const [direction, x] of [['NORTH', 2], ['SOUTH', 6]] as const) {
+      const name = `Command ${direction}` as const
+      const forecast = forecastCard(game, { id: 'command', owner, name, action: ACTIONS[name] }, 2)
+      expect(forecast).toMatchObject({ kind: 'MOVE', forecast: { origin, destination: position(x, 4), path: [position(x, 4)] } })
+    }
+    for (const lane of LANES) {
+      const name = 'Aircraft Deploy'
+      const [entry, destination] = route(owner, lane)
+      expect(forecastCard(game, { id: 'deploy', owner, name, action: ACTIONS[name] }, lane)).toMatchObject({
+        kind: 'DEPLOY', forecast: { origin: entry, destination, path: [destination] },
+      })
     }
   })
 

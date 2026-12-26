@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
-import { gameView } from '../src/p21'
-import { archive, commit, historicalState, newSession, restore, resume, serialize, step, undo, unlock } from '../src/p21/session'
+import { gameView, replay } from '../src/p21'
+import { archive, commit, GAME_VERSION, historicalState, newSession, restore, resume, serialize, step, undo, unlock } from '../src/p21/session'
 import { exportCSV, exportMarkdown, fullMatch, importMatch, publicMatch, statistics } from '../src/p21/analytics'
 import { observableState } from '../src/p21/observer'
-import { programNames, siege21 } from './p21-fixtures'
+import { aircraft21, programNames, siege21, stocked21 } from './p21-fixtures'
 
 function fresh() {
   return newSession(42, '00000000-0000-4000-8000-000000000021', 1000)
@@ -107,4 +107,52 @@ it('does not disclose over-budget commitments through timing gaps in the public 
   expect(state.publicEvents.map(event => event.id)).toEqual([1, 2, 3])
   expect(state.publicEvents.at(-1)).toMatchObject({ type: 'COMMIT', owner: 'WEST' })
   expect(session.game.eventLog.at(-1)).toMatchObject({ type: 'OVER_BUDGET', privateTo: 'WEST' })
+})
+
+it('preserves existing Aircraft traces while switching a resumed match to the corrected movement', () => {
+  let session = aircraft21()
+  const westAircraft = session.game.board['6,1']!
+  for (let rank = 0; rank < 3; rank++) session = step(session)
+  const historical = session.frames.length - 1
+  while (session.game.phase === 'RESOLUTION') session = step(session)
+  for (const owner of ['WEST', 'EAST'] as const) session = commit(session, owner, programNames(session, owner, ['END']))
+  session = step(session)
+  // Serialize in the original P2.1/P2.2 format with no geometry metadata.
+  const legacy = { ...session.match, gameVersion: 'P2.1' }
+  const loaded = restore(JSON.stringify({ match: legacy }))
+  const westPath = (game: typeof session.game) => game.eventLog
+    .filter(event => event.type === 'INTENT' && event.tokenId === westAircraft && event.phase === 'RESOLUTION')
+  const recorded = westPath(historicalState(loaded, historical))
+  expect(recorded).toMatchObject([{ path: expect.arrayContaining([{ x: 3, y: 2 }]) }])
+  expect(observableState(loaded, undefined, []).movementForecasts.find(move => move.tokenId === westAircraft)?.path)
+    .not.toContainEqual({ x: 3, y: 3 })
+
+  let patched = loaded
+  for (let rank = 0; rank < 3; rank++) patched = step(patched)
+  expect(patched.match).toMatchObject({ gameVersion: GAME_VERSION, legacyAircraftCommands: legacy.commands.length })
+  expect(westPath(patched.game)).toHaveLength(2)
+  expect(westPath(patched.game)[1]).toMatchObject({
+    path: [{ x: 5, y: 3 }, { x: 4, y: 3 }, { x: 4, y: 4 }, { x: 5, y: 4 }, { x: 6, y: 4 }, { x: 6, y: 5 }],
+  })
+  const reloaded = restore(serialize(patched))
+  expect(reloaded.game).toEqual(patched.game)
+  expect(westPath(historicalState(reloaded, historical))).toEqual(recorded)
+})
+
+it('imports a completed legacy match containing original Aircraft paths', () => {
+  let session = stocked21(18)
+  while (!session.game.result && session.game.turn < 25) {
+    const turn = session.game.turn
+    const west = turn === 11 ? ['L1', 'Aircraft Deploy', 'L3', 'Aircraft Deploy', 'END'] :
+      turn === 12 ? ['L2', 'Infantry Deploy', 'END'] : ['END']
+    session = commit(session, 'WEST', programNames(session, 'WEST', west))
+    session = commit(session, 'EAST', programNames(session, 'EAST', ['END']))
+    while (!session.game.result && session.game.turn === turn) session = step(session)
+  }
+  expect(session.game.result).not.toBeNull()
+  const match = { ...session.match, gameVersion: 'P2.1' as const }
+  const game = replay(match.seed, match.commands, undefined, match.commands.length)
+  const exported = fullMatch({ ...session, match, game })
+  expect(importMatch(JSON.stringify(exported)).game).toEqual(game)
+  expect(exported.events).not.toEqual(session.game.eventLog)
 })
