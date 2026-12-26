@@ -1,3 +1,4 @@
+import { describeWrap } from '../p21/analytics'
 import { side } from './board'
 import type { View, ViewEvent } from '../p21'
 
@@ -30,7 +31,7 @@ export function describeEvents(view: View, events: ViewEvent[]): string[] {
       case 'DEPLOY': return `${token(event.tokenId)} deployed`
       case 'ACTIVATE': return `Rank ${event.rank} · ${token(event.tokenId)} activated`
       case 'ACTIVATE_SKIPPED': return `Rank ${event.rank} · ${token(event.tokenId)} skipped`
-      case 'MOVE': return `${token(event.tokenId)} moved to (${event.destination.x}, ${event.destination.y})`
+      case 'MOVE': return event.wrap ? describeWrap(token(event.tokenId), event.wrap) : `${token(event.tokenId)} moved to (${event.destination.x}, ${event.destination.y})`
       case 'CLASH': return `Clash · ${event.tokenIds.map((id, index) => `${token(id)} P${event.powers[index]}`).join(' vs ')}`
       case 'SURPRISE': return `Surprise · ${token(event.attacker)} P${event.attackerPower} attacked ${token(event.defender)} P${event.defenderPower}${event.destroyed.length === 2 ? ' · both destroyed' : ''}`
       case 'PUSH': return `Push · ${token(event.tokenId)} advanced to (${event.to.x}, ${event.to.y})`

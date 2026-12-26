@@ -323,7 +323,7 @@ test('can archive, resume, reject invalid imports, and preserve sibling version 
   await page.bringToFront()
   await tabs.close()
   await menu(page, 'new')
-  await page.getByRole('dialog').getByRole('button', { name: 'New P2.2.1 Game' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'New P2.3 Game' }).click()
   await expect(title(page)).toHaveText('Pass to West')
   await menu(page, 'history')
   await expect(page.locator('.history-list')).toContainText('Abandoned')

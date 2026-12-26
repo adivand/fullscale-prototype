@@ -467,3 +467,27 @@ textarea { width: 100%; resize: vertical; font: .75rem var(--mono); }
   .game-shell .resolution-tools button[data-action=history] { display: none; }
   .game-shell .resolution-heading { min-height: 1.25rem; }
 }
+
+.game-shell .board { position: relative; }
+.game-shell .board .cell:nth-last-child(-n + 6 of .cell) { border-bottom: 0; }
+.cylinder-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--accent);
+}
+.cylinder-overlay path, .cylinder-overlay polyline {
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.boundary-indicators { opacity: .58; stroke-width: 1.6px; pointer-events: stroke; }
+.wrap-route { stroke-width: 2px; }
+.wrap-route polyline { stroke-dasharray: 3 3; opacity: .85; }
+.resolved-route { stroke: #a9d9ff; }
+
+.lane-labels .wrap-landing { text-decoration: underline; text-underline-offset: .16em; }

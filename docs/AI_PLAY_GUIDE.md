@@ -1,6 +1,6 @@
-# FULLSCALE P2.2 browser playtest guide
+# FULLSCALE P2.3 browser playtest guide
 
-Open `/fullscale-prototype/`. The [test rules](TEST_RULES_P2_1.md) explain all mechanics, and the same server exposes `/fullscale-prototype/rules-p2-1.json`.
+Open `/fullscale-prototype/`. The [test rules](TEST_RULES_P2_3.md) explain all mechanics, and the same server exposes `/fullscale-prototype/rules-p2-3.json`.
 
 1. At the private handoff, select **I’m West** or **I’m East** when you control that side. Ask the human to take their side when playing against them. The board rotates with each unlock.
 2. Open **Menu → Copy Game State**. Read the JSON in its accessible text box or from the clipboard. The snapshot identifies the active viewer, exact card IDs and order, Resources, world coordinates, Power, Cities and Rigs, public events, legal programming options and geometric forecasts.
@@ -10,6 +10,14 @@ Open `/fullscale-prototype/`. The [test rules](TEST_RULES_P2_1.md) explain all m
 6. Use **Menu → Match History** to open read-only replay, or export completed JSON, CSV and Markdown. The live JSON export is public and cannot be imported as a complete match.
 
 The copied JSON excludes the opponent's hand, concealed stacks, future draw order and seed. Placement forecasts show current target legality and possible endpoint contact. Orders may change the board before a later Action resolves.
+
+In P2.3, North and South edges connect. North from x=1 enters x=6 and South from x=6 enters x=1.
+A Sea Command moves one x cell and an Air Command moves two. Sea moves North before advancing.
+Aircraft go two North and then two South during a single activation, returning to their original x.
+Target the intended destination lane for City forecasts. Use `geometry.lateralWrap` to distinguish
+older saved matches. Forecasts include signed lateral legs and zero-based crossing indices into
+`path`. Contact resolves only at the endpoint, including on a wrapped route. The x and y coordinate
+system is the same when the board rotates.
 
 | Control | Stable identifier |
 | --- | --- |

@@ -264,7 +264,7 @@ test('orientation projects the entire battlefield, compass, lane signals and Com
   session = { ...session, draft: { owner: 'WEST', cards: orders } }
   await open(page, session)
   await page.locator('[data-action="unlock"]').click()
-  await expect(page.locator('.identity')).toContainText('P2.2.1')
+  await expect(page.locator('.identity')).toContainText('P2.3')
   const initial = await assertOrientation(page, 'WEST')
   await expect(page.locator('[data-slot="WEST:1"]')).toContainText('Oil Rig × 10')
   await expect(page.locator('[data-slot="EAST:3"]')).toContainText('Oil Rig × 10')
@@ -373,7 +373,7 @@ test('automatic movement and historical playback keep traces and ranks aligned',
 test('a terminal Aircraft preview and its Surprise and City hit stay in the same lane when rotated', async ({ page }, info) => {
   const desktop = info.project.name === 'chromium-desktop'
   await page.setViewportSize(desktop ? { width: 1440, height: 900 } : { width: 390, height: 844 })
-  let session = stocked21(18)
+  let session = stocked21(18, false, 'P2.1')
   const initialTurn = session.game.turn
   for (let index = 0; index <= 3; index++) {
     session = commit(session, 'WEST', programNames(session, 'WEST', index === 0 ? ['L3', 'Aircraft Deploy', 'END'] : ['END']))

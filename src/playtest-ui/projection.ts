@@ -43,3 +43,17 @@ export function compassDirections(perspective: Owner) {
     [screenDirection(screenDelta(zero, vector, perspective)), name]))
   return { up: directions.up, right: directions.right, down: directions.down, left: directions.left }
 }
+
+export function routeSegments(origin: Cell, path: readonly Cell[], crossings: readonly number[], perspective: Owner) {
+  const segments: Cell[][] = [[worldToScreen(origin, perspective)]]
+  path.forEach((point, index) => {
+    const screen = worldToScreen(point, perspective)
+    if (crossings.includes(index)) {
+      const departingLeft = screen.x === WIDTH
+      segments.at(-1)!.push({ x: departingLeft ? 0.5 : WIDTH + 0.5, y: screen.y })
+      segments.push([{ x: departingLeft ? WIDTH + 0.5 : 0.5, y: screen.y }])
+    }
+    segments.at(-1)!.push(screen)
+  })
+  return segments
+}

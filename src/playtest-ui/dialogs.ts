@@ -6,7 +6,7 @@ export function dialogPage(title: string, body: string) {
 export function gameMenu(privateHand: boolean, hasGame: boolean, replay: boolean, canCopy: boolean) {
   return dialogPage('Game menu', `<div class="menu-groups">
     <section><h3>Game</h3>
-      <button type="button" data-action="new">New P2.2.1 Game</button>
+      <button type="button" data-action="new">New P2.3 Game</button>
       <button type="button" data-action="reset" ${hasGame ? '' : 'disabled'}>Reset match</button>
       <button type="button" data-action="history" data-testid="match-history">Match History</button>
       ${replay ? '<button type="button" data-action="return-live">Return to game</button>' : ''}
