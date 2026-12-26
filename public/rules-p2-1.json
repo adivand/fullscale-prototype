@@ -54,13 +54,14 @@
     "pairing": "Scan Signals before taking the next actual play from each side. Resolve the paired Actions on one pre-beat state."
   },
   "movement": {
+    "lateralWrap": "North and South connect L1 and L3 for all legal lateral movement, including Commands and automatic moves. South from x=6 enters x=1. North from x=1 enters x=6. Each crossing costs one movement step and preserves y. Complete the full lateral distance and apply forward movement normally. Resolve contact at the wrapped endpoint and use its lane for any eligible attack. Crossing alone causes no failure, destruction or extra attack. East and West City Walls never wrap. Land and Push retain their snake routes.",
     "deploy": "Contact at selected owner-lane route index 1. Index 0 is visual.",
     "targeting": "Command selects the frontmost friendly Troop in the selected lane by owner-route progress.",
     "command": {"LAND": {"NORTH": -1, "SOUTH": 1, "units": "route positions"}, "SEA": {"NORTH": -1, "SOUTH": 1, "units": "x cells"}, "AIR": {"NORTH": -2, "SOUTH": 2, "units": "x cells"}},
     "automatic": {
       "LAND": "Advance up to two route positions. Stop at the first cell on the terminal row.",
-      "SEA": "Shift one cell North, or South from x=1, and advance up to two rows toward the opponent.",
-      "AIR": "One atomic flight has two legs for both players. First move one row toward the opponent and two cells North. Then move one more row toward the opponent and two cells South. At the North boundary, shorten both lateral shifts equally to stay on the board. From one row away, land on the terminal row at the original x. If already there, attack once in place."
+      "SEA": "Shift one cell North (x=1 wraps to x=6) and advance up to two rows toward the opponent.",
+      "AIR": "One atomic flight has two legs for both players. First move one row toward the opponent and two cells North. Then move one more row toward the opponent and two cells South. Wrap each two-cell lateral leg across the North or South edge without shortening it. From one row away, land on the terminal row at the original x. If already there, attack once in place."
     },
     "activation": {
       "freezeAt": "start of RESOLUTION",
