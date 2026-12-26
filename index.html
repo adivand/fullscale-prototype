@@ -4,30 +4,25 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#10151b">
-    <meta name="description" content="FULLSCALE P2.1 City Siege, a two-player hot-seat strategy game.">
+    <meta name="description" content="FULLSCALE P2.2 City Siege, a two-player hot-seat strategy game.">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="FULLSCALE">
-    <link rel="manifest" href="%BASE_URL%manifest.webmanifest">
-    <link rel="apple-touch-icon" href="%BASE_URL%icons/icon-180.png">
-    <link rel="icon" type="image/png" href="%BASE_URL%icons/icon-192.png">
-    <title>FULLSCALE · P2.1 City Siege</title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/icons/icon-180.png">
+    <link rel="icon" type="image/png" href="/icons/icon-192.png">
+    <title>FULLSCALE · P2.2 City Siege</title>
   </head>
-  <body>
+  <body class="game-shell">
     <header class="masthead">
       <div class="identity">
-        <img src="%BASE_URL%icons/icon-192.png" alt="" width="40" height="40">
-        <div><h1>FULLSCALE</h1><p>P2.1 City Siege · Two-player hot seat</p></div>
+        <img src="/icons/icon-192.png" alt="" width="40" height="40">
+        <div><h1>FULLSCALE</h1><p>P2.2 City Siege</p></div>
       </div>
-      <nav class="header-actions" aria-label="Match controls">
-        <button data-action="rules">Rules</button>
-        <button data-action="history" data-testid="match-history">Match History</button>
-        <button data-action="copy" data-testid="copy-game-state">Copy Game State</button>
-        <button data-action="new">New P2.1 Game</button>
-      </nav>
+      <div id="match-status"></div>
+      <button class="menu-trigger" data-action="menu" data-testid="open-game-menu" aria-haspopup="dialog">Menu <span aria-hidden="true">☰</span></button>
     </header>
     <main id="app"></main>
-    <footer class="version-links"><a href="%BASE_URL%p2.html">Play P2.0</a><a href="%BASE_URL%p1.html">Play P1.0</a></footer>
     <dialog id="game-dialog" aria-labelledby="dialog-title"><form method="dialog" class="dialog-content"></form></dialog>
     <noscript>This game requires JavaScript.</noscript>
     <script type="module" src="/src/playtest.ts"></script>

@@ -20,8 +20,6 @@ export function enableReordering(root: HTMLElement, drop: Drop) {
     const bounds = stack.getBoundingClientRect()
     if (y > bounds.bottom - 30) stack.scrollTop += 12
     else if (y < bounds.top + 30) stack.scrollTop -= 12
-    if (y > innerHeight - 45) window.scrollBy(0, 10)
-    else if (y < 45) window.scrollBy(0, -10)
     for (const row of rows) row.classList.remove('insert-before', 'insert-after')
     const otherRows = rows.filter(row => row.dataset.cardRow !== id)
     const index = otherRows.findIndex(row => {
