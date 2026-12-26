@@ -1,10 +1,11 @@
 import { cellKey, laneOf, pathStep, HEIGHT } from '../engine/geometry'
 import type { Cell, Owner } from '../engine/geometry'
 import type { Troop } from './cards'
+import type { LateralLeg } from './movement'
 import { idOrder, opponent, record, sendOoc, slotKey } from './state'
 import type { Game, Slot } from './state'
 
-export type Move = { tokenId: string; origin?: Cell; destination: Cell; path: readonly Cell[]; terminalAttack?: boolean }
+export type Move = { tokenId: string; origin?: Cell; destination: Cell; path: readonly Cell[]; lateral?: readonly LateralLeg[]; terminalAttack?: boolean }
 export type Attack = { tokenId: string; cell: Cell }
 type Push = { tokenId: string; from: Cell; to: Cell }
 
@@ -74,8 +75,8 @@ export function resolveContact(game: Game, moves: readonly Move[], stationaryAtt
     if (cell) delete board[cellKey(cell)]
     dead.add(id)
   }
-  for (const { tokenId, origin, destination, path } of ordered) {
-    record(game, { type: 'INTENT', tokenId, origin, destination, path })
+  for (const { tokenId, origin, destination, path, lateral } of ordered) {
+    record(game, { type: 'INTENT', tokenId, origin, destination, path, ...(lateral && { lateral }) })
   }
 
   const [first, second] = ordered
@@ -121,7 +122,10 @@ export function resolveContact(game: Game, moves: readonly Move[], stationaryAtt
   }
   for (const move of survivors) {
     if (placed.accepted.includes(move)) {
-      record(game, { type: 'MOVE', tokenId: move.tokenId, destination: move.destination })
+      const { tokenId, origin, destination, path, lateral } = move
+      const wrap = origin && lateral?.some(leg => leg.crossing !== undefined) ?
+        { owner: troop(game, tokenId).owner, origin, lane: laneOf(destination), path, lateral } : undefined
+      record(game, { type: 'MOVE', tokenId, destination, ...(wrap && { wrap }) })
       if (move.terminalAttack && terminal(troop(game, move.tokenId), move.destination)) {
         attacks.push({ tokenId: move.tokenId, cell: move.destination })
       }

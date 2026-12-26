@@ -1,19 +1,24 @@
 import { OWNERS } from '../engine/geometry'
 import type { Owner } from '../engine/geometry'
+import { HISTORICAL_RULES_VERSION } from './state'
+import type { RulesVersion } from './state'
 import { advance, commitOrders, createGame, replay, RULES_VERSION, validateProgram } from './index'
 import type { Command, Game } from './index'
 
 export { reorder } from '../p2/session'
-export const GAME_VERSION = 'P2.2.1'
-export const SAVE_KEY = 'fullscale.p21.session'
+export const GAME_VERSION = RULES_VERSION
+export const HISTORICAL_GAME_VERSION = 'P2.2.1'
+export const LEGACY_SAVE_KEY = 'fullscale.p21.session'
+export const SAVE_KEY = 'fullscale.p23.session'
+type GameVersion = RulesVersion | typeof HISTORICAL_GAME_VERSION
 export const SAVE_LIMIT = 4_000_000
 export const IMPORT_LIMIT = 16_000_000
 export type Match = {
   schema: 1
-  gameVersion: typeof GAME_VERSION | typeof RULES_VERSION
+  gameVersion: GameVersion
   // Resolved commands from a pre-patch save retain the original Aircraft trace.
   legacyAircraftCommands?: number
-  rulesVersion: typeof RULES_VERSION
+  rulesVersion: RulesVersion
   id: string
   seed: number
   startedAt: number
@@ -33,9 +38,10 @@ export function nextPlayer(game: Game) {
 const frame = ({ turn, beat, rank, phase, eventLog }: Game, commands: number): Frame =>
   ({ turn, beat, rank, phase, commands, events: eventLog.length })
 
-export function newSession(seed: number, id = crypto.randomUUID(), now = Date.now()): Session {
-  const game = createGame(seed)
-  return { game, frames: [frame(game, 0)], match: { schema: 1, gameVersion: GAME_VERSION, rulesVersion: RULES_VERSION,
+export function newSession(seed: number, id = crypto.randomUUID(), now = Date.now(), version: RulesVersion = RULES_VERSION): Session {
+  const game = createGame(seed, version)
+  const gameVersion = version === RULES_VERSION ? GAME_VERSION : HISTORICAL_GAME_VERSION
+  return { game, frames: [frame(game, 0)], match: { schema: 1, gameVersion, rulesVersion: version,
     id, seed, startedAt: now, updatedAt: now, status: 'active', commands: [] } }
 }
 
@@ -65,8 +71,8 @@ export function commit(session: Session, owner: Owner, cards: readonly string[],
 }
 
 function replayMatch(match: Match, count = match.commands.length, onFrame?: Parameters<typeof replay>[2]) {
-  const legacyCommands = match.gameVersion === RULES_VERSION ? match.commands.length : match.legacyAircraftCommands
-  return replay(match.seed, match.commands.slice(0, count), onFrame, legacyCommands)
+  const legacyCommands = match.gameVersion === HISTORICAL_RULES_VERSION ? match.commands.length : match.legacyAircraftCommands
+  return replay(match.seed, match.commands.slice(0, count), onFrame, legacyCommands, match.rulesVersion)
 }
 
 export function undo(session: Session, now = Date.now()): Session {
@@ -85,8 +91,8 @@ export function step(session: Session, now = Date.now()): Session {
   if (session.match.status !== 'active') throw new Error('Match is closed')
   const game = advance(session.game)
   const match = appended(session, game, { type: 'advance' }, now)
-  if (match.gameVersion === RULES_VERSION) {
-    match.gameVersion = GAME_VERSION
+  if (match.gameVersion === HISTORICAL_RULES_VERSION) {
+    match.gameVersion = HISTORICAL_GAME_VERSION
     match.legacyAircraftCommands = session.match.commands.length
   }
   return { game, match, frames: [...session.frames, frame(game, match.commands.length)] }
@@ -133,8 +139,9 @@ function parseCommand(value: unknown): Command {
 }
 
 export function readMatch(value: unknown): Session {
-  if (!object(value) || value.schema !== 1 || (value.gameVersion !== RULES_VERSION && value.gameVersion !== GAME_VERSION) ||
-      value.rulesVersion !== RULES_VERSION ||
+  if (!object(value) || value.schema !== 1 || (value.gameVersion !== GAME_VERSION && value.gameVersion !== HISTORICAL_GAME_VERSION &&
+      value.gameVersion !== HISTORICAL_RULES_VERSION) ||
+      (value.gameVersion === GAME_VERSION ? value.rulesVersion !== RULES_VERSION : value.rulesVersion !== HISTORICAL_RULES_VERSION) ||
       typeof value.id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.id) ||
       typeof value.seed !== 'number' || !timestamp(value.startedAt) || !timestamp(value.updatedAt) ||
       value.updatedAt < value.startedAt || !Array.isArray(value.commands) || value.commands.length > 100_000 ||
@@ -144,13 +151,14 @@ export function readMatch(value: unknown): Session {
     throw new Error('Invalid or incompatible FULLSCALE match')
   }
   const legacy = value.legacyAircraftCommands
-  if (legacy !== undefined && (value.gameVersion !== GAME_VERSION || typeof legacy !== 'number' ||
+  if (legacy !== undefined && (value.gameVersion !== HISTORICAL_GAME_VERSION || typeof legacy !== 'number' ||
       !Number.isSafeInteger(legacy) || legacy < 1 || legacy >= value.commands.length ||
       !object(value.commands[legacy]) || value.commands[legacy].type !== 'advance')) {
     throw new Error('Invalid Aircraft rules transition')
   }
   const commands = value.commands.map(parseCommand)
-  const match: Match = { schema: 1, gameVersion: value.gameVersion, rulesVersion: RULES_VERSION,
+  const match: Match = { schema: 1, gameVersion: value.gameVersion,
+    rulesVersion: value.gameVersion === GAME_VERSION ? RULES_VERSION : HISTORICAL_RULES_VERSION,
     ...(legacy === undefined ? {} : { legacyAircraftCommands: legacy }),
     id: value.id, seed: value.seed, startedAt: value.startedAt, updatedAt: value.updatedAt,
     status: value.status, endedAt: value.endedAt as number | undefined, commands }

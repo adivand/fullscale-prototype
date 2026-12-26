@@ -1,22 +1,17 @@
+import { HISTORICAL_RULES_VERSION } from '../src/p21/state'
 import { describe, expect, it } from 'vitest'
 import { cellKey, HEIGHT, LANES, OWNERS, pathStep, route } from '../src/engine/geometry'
 import type { Cell, Military, Owner } from '../src/engine/geometry'
-import { advance, analyzeProgram, autoMovement, commandDestination, commitOrders, createGame, prepare, slotKey } from '../src/p21'
+import { advance, analyzeProgram, autoMovement, commandDestination, commitOrders, createGame as createVersionedGame, prepare, slotKey } from '../src/p21'
 import type { Game } from '../src/p21'
 import { forecastCard, forecastTroop } from '../src/p21/forecast'
 import { resolveContact, terminal } from '../src/p21/combat'
 import type { Move } from '../src/p21/combat'
 import { boardTroops, opponent } from '../src/p21/state'
 import { ACTIONS, OPENING, SUPPLY } from '../src/p21/cards'
-import type { Troop } from '../src/p21/cards'
+import { addTroop } from './p21-fixtures'
 
-export function addTroop(game: Game, owner: Owner, id: string, cell: Cell, type: Military, power: number): Troop {
-  const unit: Troop = { kind: 'TROOP', owner, id, name: { LAND: 'Infantry', SEA: 'Patrol Boat', AIR: 'Aircraft' }[type],
-    type, level: 1, power }
-  game.tokenRegistry[id] = unit
-  game.board[cellKey(cell)] = id
-  return unit
-}
+const createGame = (seed: number) => createVersionedGame(seed, HISTORICAL_RULES_VERSION)
 
 const position = (x: number, y: number) => ({ x, y })
 const orders = (game: Game, owner: Owner, names: string[] = ['END']) => {
@@ -135,8 +130,8 @@ describe('P2.1 simultaneous combat and terminal rows', () => {
       for (const distance of [1, 2, 3]) {
         const cell = position(x, row + back * distance)
         const y = row + back * Math.max(0, distance - 2)
-        const air = autoMovement({ owner, type: 'AIR' }, cell)
-        const sea = autoMovement({ owner, type: 'SEA' }, cell)
+        const air = autoMovement({ owner, type: 'AIR' }, cell, HISTORICAL_RULES_VERSION)
+        const sea = autoMovement({ owner, type: 'SEA' }, cell, HISTORICAL_RULES_VERSION)
         expect(air).toMatchObject({ breach: false, destination: { x, y } })
         expect(sea).toMatchObject({ breach: false, destination: { x: x === 1 ? 2 : x - 1, y } })
         if (!air.breach) expect(new Set([cell, ...air.route].map(cellKey)).size).toBe(air.route.length + 1)
@@ -152,10 +147,10 @@ describe('P2.1 simultaneous combat and terminal rows', () => {
     ['WEST', 3, 3, 1, 4, 5],
   ] as const)('flies North first for %s from (%i,%i)', (owner, x, y, north, middle, final) => {
     const origin = position(x, y)
-    const move = autoMovement({ owner, type: 'AIR' }, origin)
+    const move = autoMovement({ owner, type: 'AIR' }, origin, HISTORICAL_RULES_VERSION)
     const northSteps = Array.from({ length: x - north }, (_, i) => position(x - i - 1, y))
     const returnSteps = Array.from({ length: x - north }, (_, i) => position(north + i + 1, middle))
-    expect(move).toEqual({ breach: false, destination: position(x, final),
+    expect(move).toMatchObject({ breach: false, destination: position(x, final),
       route: [...northSteps, position(north, middle), ...returnSteps, position(x, final)] })
   })
 
@@ -238,7 +233,7 @@ describe('P2.1 simultaneous combat and terminal rows', () => {
       tokenId: 'front', origin: front, destination: position(7, front.y) } })
     expect(commandDestination(owner, unit.type, front, 'NORTH')).toEqual(position(5, front.y))
     expect(commandDestination(owner, 'AIR', position(2, front.y), 'SOUTH')).toEqual(position(4, front.y))
-    expect(commandDestination(owner, 'AIR', position(2, front.y), 'NORTH')).toBeUndefined()
+    expect(commandDestination(owner, 'AIR', position(2, front.y), 'NORTH', HISTORICAL_RULES_VERSION)).toBeUndefined()
   })
 
   it.each(OWNERS)('attacks exactly once on terminal entry and once on a later activation for %s', owner => {

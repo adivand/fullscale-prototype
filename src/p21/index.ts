@@ -5,7 +5,8 @@ import type { Card, Direction, Token, Troop } from './cards'
 import { resolveContact, terminal } from './combat'
 import type { Attack, Move } from './combat'
 import { boardTroops, idOrder, production, record, slotKey, RULES_VERSION } from './state'
-import type { Event, Game, Player, Slot } from './state'
+import type { Event, Game, Player, RulesVersion, Slot } from './state'
+import { cylindricalAutomatic, cylindricalCommand, lateralDistance } from './movement'
 
 export { gameView, slotKey, RULES_VERSION } from './state'
 export type { Event, Game, View, ViewEvent } from './state'
@@ -23,7 +24,7 @@ function shuffle(ids: string[], random: () => number): string[] {
   return ids
 }
 
-export function createGame(seed: number): Game {
+export function createGame(seed: number, version: RulesVersion = RULES_VERSION): Game {
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new RangeError('Expected an unsigned 32-bit seed')
   let randomState = seed
   const random = () => {
@@ -53,7 +54,7 @@ export function createGame(seed: number): Game {
   }
 
   const game: Game = {
-    version: RULES_VERSION, seed, turn: 0, phase: 'ORDER', beat: 0, rank: 0,
+    version, seed, turn: 0, phase: 'ORDER', beat: 0, rank: 0,
     players: { WEST: player('WEST'), EAST: player('EAST') },
     cardRegistry, tokenRegistry, board: {}, citySlots, activationOrder: { WEST: [], EAST: [] }, activationStartingCells: {}, eventLog: [], result: null,
   }
@@ -155,18 +156,29 @@ export function orderedTroops(game: Game, owner: Owner, lane?: Lane) {
 
 function commandAttempt(owner: Owner, type: Military, cell: Cell, direction: Direction): Cell {
   const delta = direction === 'SOUTH' ? 1 : -1
-  if (type !== 'LAND') return { x: cell.x + delta * (type === 'AIR' ? 2 : 1), y: cell.y }
+  if (type !== 'LAND') return { x: cell.x + lateralDistance(type, direction), y: cell.y }
   if (delta === 1 && terminal({ owner }, cell)) return cell
   return pathStep(owner, cell, delta) ?? { x: cell.x, y: cell.y + (owner === 'WEST' ? -1 : 1) }
 }
 
-export function commandDestination(owner: Owner, type: Military, cell: Cell, direction: Direction): Cell | undefined {
-  const next = commandAttempt(owner, type, cell, direction)
-  return inBounds(next) ? next : undefined
+function commandRoute(owner: Owner, type: Military, cell: Cell, direction: Direction, version: RulesVersion) {
+  if (!inBounds(cell)) return
+  const move = version === RULES_VERSION && type !== 'LAND' ?
+    cylindricalCommand(cell, lateralDistance(type, direction)) :
+    { destination: commandAttempt(owner, type, cell, direction), lateral: undefined }
+  return inBounds(move.destination) ? {
+    ...move, path: 'path' in move ? move.path : [move.destination],
+  } : undefined
 }
 
-export function autoMovement(token: Pick<Troop, 'owner' | 'type'>, cell: Cell, legacyAircraft = false) {
+export function commandDestination(owner: Owner, type: Military, cell: Cell, direction: Direction, version: RulesVersion = RULES_VERSION) {
+  return commandRoute(owner, type, cell, direction, version)?.destination
+}
+
+export function autoMovement(token: Pick<Troop, 'owner' | 'type'>, cell: Cell, version: RulesVersion = RULES_VERSION, legacyAircraft = false) {
+  if (!inBounds(cell)) throw new RangeError('Invalid movement origin')
   if (terminal(token, cell)) return { breach: true } as const
+  if (version === RULES_VERSION && token.type !== 'LAND') return cylindricalAutomatic(token.owner, token.type, cell)
   const move = automaticMove(token.owner, token.type, cell, legacyAircraft ? 3 : 2)
   if (move.breach) return move
   let path = move.route.flatMap((point, index, steps) => {
@@ -180,7 +192,7 @@ export function autoMovement(token: Pick<Troop, 'owner' | 'type'>, cell: Cell, l
     const terminalIndex = path.findIndex(point => terminal(token, point))
     if (terminalIndex >= 0) path = path.slice(0, terminalIndex + 1)
   }
-  return { breach: false, destination: path.at(-1)!, route: path } as const
+  return { breach: false, destination: path.at(-1)!, route: path, lateral: undefined } as const
 }
 
 type Effect =
@@ -214,14 +226,14 @@ export function prepare(game: Game, card: Card, lane = game.players[card.owner].
   const target = orderedTroops(game, owner, lane)[0]
   if (!target) return { reason: 'NO_TROOP' }
   const { token, cell } = target
-  const destination = commandDestination(owner, token.type, cell, action.direction)
-  if (!destination) return { reason: 'OFF_BOARD', movement: {
+  const move = commandRoute(owner, token.type, cell, action.direction, game.version)
+  if (!move) return { reason: 'OFF_BOARD', movement: {
     tokenId: token.id, origin: cell, destination: commandAttempt(owner, token.type, cell, action.direction),
   } }
-  if (destination === cell) return { kind: 'ATTACK', attack: { tokenId: token.id, cell } }
+  if (move.destination === cell) return { kind: 'ATTACK', attack: { tokenId: token.id, cell } }
   return {
     kind: 'MOVE', move: {
-      tokenId: token.id, origin: cell, destination, path: [destination],
+      tokenId: token.id, origin: cell, ...move,
       terminalAttack: token.type === 'LAND' && action.direction === 'SOUTH',
     },
   }
@@ -321,10 +333,10 @@ function autoRank(game: Game, legacyAircraft: boolean): void {
     }
     const { token, cell } = unit
     record(game, { type: 'ACTIVATE', tokenId: token.id })
-    const move = autoMovement(token, cell, legacyAircraft)
+    const move = autoMovement(token, cell, game.version, legacyAircraft)
     if (move.breach) attacks.push({ tokenId: token.id, cell })
     else moves.push({
-      tokenId: token.id, origin: cell, destination: move.destination, path: move.route, terminalAttack: true,
+      tokenId: token.id, origin: cell, destination: move.destination, path: move.route, lateral: move.lateral, terminalAttack: true,
     })
   }
   resolveContact(game, moves, attacks)
@@ -350,9 +362,9 @@ export function advance(game: Game): Game {
 }
 
 export function replay(
-  seed: number, commands: readonly Command[], onFrame?: (game: Game, count: number) => void, legacyAircraftCommands = 0,
+  seed: number, commands: readonly Command[], onFrame?: (game: Game, count: number) => void, legacyAircraftCommands = 0, version: RulesVersion = RULES_VERSION,
 ): Game {
-  const game = createGame(seed)
+  const game = createGame(seed, version)
   onFrame?.(game, 0)
   commands.forEach((command, index) => {
     if (command.type === 'advance') {

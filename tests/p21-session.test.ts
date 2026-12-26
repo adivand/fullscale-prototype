@@ -1,6 +1,7 @@
+import { HISTORICAL_RULES_VERSION } from '../src/p21/state'
 import { expect, it } from 'vitest'
 import { gameView, replay } from '../src/p21'
-import { archive, commit, GAME_VERSION, historicalState, newSession, restore, resume, serialize, step, undo, unlock } from '../src/p21/session'
+import { archive, commit, HISTORICAL_GAME_VERSION, historicalState, newSession, restore, resume, serialize, step, undo, unlock } from '../src/p21/session'
 import { exportCSV, exportMarkdown, fullMatch, importMatch, publicMatch, statistics } from '../src/p21/analytics'
 import { observableState } from '../src/p21/observer'
 import { aircraft21, programNames, siege21, stocked21 } from './p21-fixtures'
@@ -129,7 +130,7 @@ it('preserves existing Aircraft traces while switching a resumed match to the co
 
   let patched = loaded
   for (let rank = 0; rank < 3; rank++) patched = step(patched)
-  expect(patched.match).toMatchObject({ gameVersion: GAME_VERSION, legacyAircraftCommands: legacy.commands.length })
+  expect(patched.match).toMatchObject({ gameVersion: HISTORICAL_GAME_VERSION, legacyAircraftCommands: legacy.commands.length })
   expect(westPath(patched.game)).toHaveLength(2)
   expect(westPath(patched.game)[1]).toMatchObject({
     path: [{ x: 5, y: 3 }, { x: 4, y: 3 }, { x: 4, y: 4 }, { x: 5, y: 4 }, { x: 6, y: 4 }, { x: 6, y: 5 }],
@@ -140,7 +141,7 @@ it('preserves existing Aircraft traces while switching a resumed match to the co
 })
 
 it('imports a completed legacy match containing original Aircraft paths', () => {
-  let session = stocked21(18)
+  let session = stocked21(18, false, HISTORICAL_RULES_VERSION)
   while (!session.game.result && session.game.turn < 25) {
     const turn = session.game.turn
     const west = turn === 11 ? ['L1', 'Aircraft Deploy', 'L3', 'Aircraft Deploy', 'END'] :
@@ -151,7 +152,7 @@ it('imports a completed legacy match containing original Aircraft paths', () => 
   }
   expect(session.game.result).not.toBeNull()
   const match = { ...session.match, gameVersion: 'P2.1' as const }
-  const game = replay(match.seed, match.commands, undefined, match.commands.length)
+  const game = replay(match.seed, match.commands, undefined, match.commands.length, HISTORICAL_RULES_VERSION)
   const exported = fullMatch({ ...session, match, game })
   expect(importMatch(JSON.stringify(exported)).game).toEqual(game)
   expect(exported.events).not.toEqual(session.game.eventLog)

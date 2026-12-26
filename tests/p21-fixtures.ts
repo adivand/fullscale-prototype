@@ -1,5 +1,10 @@
-import type { Lane, Owner } from '../src/engine/geometry'
+import { cellKey } from '../src/engine/geometry'
+import type { Cell, Lane, Military, Owner } from '../src/engine/geometry'
 import { commit, newSession, step } from '../src/p21/session'
+import { HISTORICAL_RULES_VERSION, RULES_VERSION } from '../src/p21/state'
+import type { RulesVersion } from '../src/p21/state'
+import type { Troop } from '../src/p21/cards'
+import type { Game } from '../src/p21'
 import type { Session } from '../src/p21/session'
 
 export function programNames(session: Session, owner: Owner, names: string[]) {
@@ -35,8 +40,8 @@ export function siege21(goal: 'before-mutual' | 'victory'): Session {
 }
 
 // Build real, replayable late-game positions from ordinary commands.
-export function stocked21(size: 8 | 10 | 15 | 18, withTroops = false): Session {
-  let session = newSession(42, '00000000-0000-4000-8000-000000000022', 1000)
+export function stocked21(size: 8 | 10 | 15 | 18, withTroops = false, version: RulesVersion = RULES_VERSION): Session {
+  let session = newSession(42, '00000000-0000-4000-8000-000000000022', 1000, version)
   for (let draw = 0; draw < size - 8; draw++) {
     const turn = session.game.turn
     session = commit(session, 'WEST', programNames(session, 'WEST', ['L1', 'Draw Card', 'Oil Rig', 'END']), 1000 + turn)
@@ -58,8 +63,8 @@ export function stocked21(size: 8 | 10 | 15 | 18, withTroops = false): Session {
 }
 
 // Deploy a mixed battlefield using ordinary plays so the browser can restore and replay it.
-export function aircraft21(): Session {
-  let session = stocked21(18)
+export function aircraft21(version: RulesVersion = HISTORICAL_RULES_VERSION): Session {
+  let session = stocked21(18, false, version)
   const turn = session.game.turn
   session = commit(session, 'WEST', programNames(session, 'WEST',
     ['L1', 'Aircraft Deploy', 'L2', 'Infantry Deploy', 'L3', 'Aircraft Deploy', 'END']), 1000 + turn)
@@ -67,4 +72,12 @@ export function aircraft21(): Session {
     ['L1', 'Infantry Deploy', 'L2', 'Aircraft Deploy', 'L3', 'Patrol Boat Deploy', 'END']), 1000 + turn)
   while (session.game.phase === 'ORDER') session = step(session, 1000 + turn)
   return session
+}
+
+export function addTroop(game: Game, owner: Owner, id: string, cell: Cell, type: Military, power: number): Troop {
+  const unit: Troop = { kind: 'TROOP', owner, id, name: { LAND: 'Infantry', SEA: 'Patrol Boat', AIR: 'Aircraft' }[type],
+    type, level: 1, power }
+  game.tokenRegistry[id] = unit
+  game.board[cellKey(cell)] = id
+  return unit
 }

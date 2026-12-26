@@ -1,6 +1,7 @@
 import { LANES, OWNERS } from '../engine/geometry'
 import type { Cell, Lane, Owner } from '../engine/geometry'
 import type { Card, Token } from './cards'
+import type { LateralLeg } from './movement'
 
 export type Slot = `${Owner}:${Lane}`
 export const slotKey = (owner: Owner, lane: Lane): Slot => `${owner}:${lane}`
@@ -20,10 +21,12 @@ export type Player = {
   intactCityIds: string[]
   ended: boolean
 }
-export const RULES_VERSION = 'P2.1'
+export const HISTORICAL_RULES_VERSION = 'P2.1'
+export const RULES_VERSION = 'P2.3'
+export type RulesVersion = typeof RULES_VERSION | typeof HISTORICAL_RULES_VERSION
 
 export type Game = {
-  version: typeof RULES_VERSION
+  version: RulesVersion
   seed: number
   turn: number
   phase: 'ORDER' | 'RESOLUTION' | 'FINISHED'
@@ -55,11 +58,11 @@ type Payload = {
   STAGE: { owner: Owner; cardId: string; twRemaining: number; returnTurn: number }
   DEPLOY: { tokenId: string; cardId: string }
   CONSTRUCT: { tokenId: string; cardId: string; slot: Slot }
-  INTENT: { tokenId: string; origin?: Cell; destination: Cell; path: readonly Cell[] }
+  INTENT: { tokenId: string; origin?: Cell; destination: Cell; path: readonly Cell[]; lateral?: readonly LateralLeg[] }
   CLASH: { tokenIds: [string, string]; powers: [number, number]; destroyed: string[] }
   SURPRISE: { attacker: string; defender: string; attackerPower: number; defenderPower: number; destroyed: string[] }
   PUSH: { tokenId: string; from: Cell; to: Cell }
-  MOVE: { tokenId: string; destination: Cell }
+  MOVE: { tokenId: string; destination: Cell; wrap?: { owner: Owner; origin: Cell; lane: Lane; path: readonly Cell[]; lateral: readonly LateralLeg[] } }
   BLOCKED: { tokenId: string }
   ACTIVATE: { tokenId: string }
   ACTIVATE_SKIPPED: { tokenId: string }
@@ -118,7 +121,7 @@ export function gameView(game: Game, viewer?: Owner, includeLog = true) {
     }] as const
   }))
   return structuredClone({
-    turn: game.turn, phase: game.phase, beat: game.beat, rank: game.rank, result: game.result,
+    rulesVersion: game.version, turn: game.turn, phase: game.phase, beat: game.beat, rank: game.rank, result: game.result,
     hasNextRank: OWNERS.some(owner => game.rank < game.activationOrder[owner].length),
     players: players as Record<Owner, (typeof players)[string]>,
     board: boardTroops(game), activationOrder: game.activationOrder, activationStartingCells: game.activationStartingCells,
