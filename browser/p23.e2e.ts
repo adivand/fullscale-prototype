@@ -50,6 +50,14 @@ async function crossings(page: Page, style: 'preview' | 'resolved', departure: '
 
 test('Aircraft crosses both edges using numbered waypoints and replays in both orientations', async ({ page }, info) => {
   if (info.project.name === 'chromium-desktop') await page.setViewportSize({ width: 1366, height: 768 })
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args: Parameters<Element['animate']>) {
+      const animation = animate.apply(this, args)
+      if (this.hasAttribute('data-segments')) animation.pause()
+      return animation
+    }
+  })
   let session = aircraft21('P2.3')
   while (session.game.activationOrder.WEST[session.game.rank] !== session.game.board['2,1']) session = step(session)
   await open(page, session)
