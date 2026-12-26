@@ -28,3 +28,26 @@ export function siege21(goal: 'before-mutual' | 'victory'): Session {
   if (goal === 'victory' && session.game.result) return session
   throw new Error(`Fixture did not reach ${goal}`)
 }
+
+// Build real, replayable late-game positions from ordinary commands.
+export function stocked21(size: 8 | 10 | 15 | 18, withTroops = false): Session {
+  let session = newSession(42, '00000000-0000-4000-8000-000000000022', 1000)
+  for (let draw = 0; draw < size - 8; draw++) {
+    const turn = session.game.turn
+    session = commit(session, 'WEST', programNames(session, 'WEST', ['L1', 'Draw Card', 'Oil Rig', 'END']), 1000 + turn)
+    session = commit(session, 'EAST', programNames(session, 'EAST', ['L3', 'Draw Card', 'Oil Rig', 'END']), 1000 + turn)
+    while (session.game.turn === turn) session = step(session, 1000 + turn)
+  }
+  if (withTroops) {
+    const turn = session.game.turn
+    for (const owner of ['WEST', 'EAST'] as const) {
+      const { hand } = session.game.players[owner]
+      const infantry = hand.filter(id => session.game.cardRegistry[id].name === 'Infantry Deploy')
+      const signal = (name: string) => hand.find(id => session.game.cardRegistry[id].name === name)!
+      const prefix = [signal('L1'), infantry[0], signal('L2'), infantry[1], signal('L3'), infantry[2], infantry[3], signal('END')]
+      session = commit(session, owner, [...prefix, ...hand.filter(id => !prefix.includes(id))], 1000 + turn)
+    }
+    while (session.game.phase === 'ORDER') session = step(session, 1000 + turn)
+  }
+  return session
+}

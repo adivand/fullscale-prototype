@@ -5,7 +5,8 @@ import { OWNERS } from './engine/geometry'
 import type { Owner } from './engine/geometry'
 import { analyzeProgram, gameView, validateProgram } from './p21'
 import type { ViewEvent } from './p21'
-import { opponent } from './p21/state'
+import { opponent, slotKey } from './p21/state'
+import { ACTIONS } from './p21/cards'
 import { forecastTroop, forecastCard } from './p21/forecast'
 import { archive, commit, historicalState, IMPORT_LIMIT, newSession, nextPlayer, reorder, restore, resume,
   SAVE_KEY, SAVE_LIMIT, serialize, step, undo, unlock } from './p21/session'
@@ -13,7 +14,11 @@ import type { Session } from './p21/session'
 import { exportCSV, exportMarkdown, fullMatch, importMatch, matchSummary, publicMatch, statistics, statRows } from './p21/analytics'
 import { observableState } from './p21/observer'
 import { board, side } from './playtest-ui/board'
-import { activationSchedule, forecastDiagnostic, logsAndZones, playbackControls, program, scoreboard, sharedPanel } from './playtest-ui/panels'
+import { activationSchedule, eventHistory, forecastDiagnostic, handoffPanel, meta, program, resolutionPanel, scoreboard,
+  timelineControls, zones } from './playtest-ui/panels'
+import { aiPanel, dialogPage, gameMenu } from './playtest-ui/dialogs'
+import { elementFrom, ordersLayout, updateBattlefield, updateOrders, updatePanel } from './playtest-ui/shell'
+import type { OrderView } from './playtest-ui/shell'
 import { enableReordering } from './playtest-ui/drag'
 import { readHistory, writeHistory } from './playtest-ui/storage'
 import type { HistoryEntry } from './playtest-ui/storage'
@@ -30,6 +35,8 @@ let viewer: Owner | undefined
 let perspective: Owner = 'WEST'
 let selection = ''
 let troopSelection = ''
+let hoveredTroop = ''
+const DRAFT_VIEW_KEY = 'fullscale.p22.private-view'
 let cardPreview = true
 let screen: 'game' | 'history' | 'replay' = 'game'
 let entries: HistoryEntry[] = []
@@ -102,17 +109,52 @@ function conceal() {
   viewer = undefined
   selection = ''
   troopSelection = ''
+  hoveredTroop = ''
   cardPreview = true
   cancelDrag()
-  if (dialog.open) dialog.close()
+  if (dialog.open) dialog.close('concealed')
+  dialogContent.replaceChildren()
 }
 
+function privateViewId(session: Session) {
+  return `${session.match.id}/${session.game.turn}/${session.draft?.owner}`
+}
+
+function rememberPrivateView() {
+  if (!viewer || current?.draft?.owner !== viewer) return
+  try {
+    const list = app.querySelector('.stack')
+    const old = JSON.parse(sessionStorage.getItem(DRAFT_VIEW_KEY) ?? 'null')
+    const scroll = list?.clientHeight ? list.scrollTop : old?.id === privateViewId(current) ? old.scroll : 0
+    sessionStorage.setItem(DRAFT_VIEW_KEY, JSON.stringify({
+      id: privateViewId(current), selection, troopSelection, cardPreview, scroll,
+    }))
+  } catch { /* This is per-tab presentation state. */ }
+}
+
+function clearPrivateView() {
+  try { sessionStorage.removeItem(DRAFT_VIEW_KEY) } catch { /* Optional storage. */ }
+}
+
+let restoreOrdersScroll: number | undefined
 function revealPrivate(session: Session) {
   viewer = session.draft!.owner
   perspective = viewer
   selection = session.draft!.cards[1] ?? session.draft!.cards[0]
   troopSelection = ''
+  hoveredTroop = ''
   cardPreview = true
+  restoreOrdersScroll = undefined
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DRAFT_VIEW_KEY) ?? 'null')
+    if (saved?.id !== privateViewId(session)) return
+    if (session.draft!.cards.includes(saved.selection)) selection = saved.selection
+    if (typeof saved.troopSelection === 'string' && Object.values(session.game.board).includes(saved.troopSelection)) {
+      troopSelection = saved.troopSelection
+    }
+    cardPreview = saved.cardPreview !== false
+    if (Number.isFinite(saved.scroll)) restoreOrdersScroll = saved.scroll
+  } catch { /* Start with the default selection. */ }
 }
 
 function displayed() {
@@ -128,88 +170,114 @@ function displayed() {
   return { session, game, view, index, replaying, events: view.log.slice(visible(from), visible(to)) }
 }
 
-function render(focus?: 'phase' | 'autoplay' | HTMLButtonElement) {
-  const viewport = focus === 'autoplay' ? { x: window.scrollX, y: window.scrollY } : undefined
-  const oldBoard = viewport && app.querySelector('.board-wrap')?.getBoundingClientRect()
-  // On narrow screens the changing reveal panel can move the board vertically.
-  const boardTop = viewport && oldBoard && viewport.y > 0 && oldBoard.bottom > 0 && oldBoard.top < window.innerHeight ?
-    oldBoard.top : undefined
-  const expanded = new Set([...app.querySelectorAll('details[open]')].map(details => details.id))
-  const stackScroll = app.querySelector('.stack')?.scrollTop ?? 0
-  const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined
-  const draftInput = app.querySelector<HTMLTextAreaElement>('#order-ids')?.value
-  app.dataset.screen = screen
-  document.querySelector<HTMLButtonElement>('[data-action="copy"]')!.disabled = screen === 'history' || !current
-  if (screen === 'history') {
-    renderHistory()
-    return
-  }
+function programContext(game: Session['game'], draft: NonNullable<Session['draft']>) {
+  const resources = game.players[draft.owner].resources
+  const budget = analyzeProgram(draft.cards.map(id => game.cardRegistry[id]), resources)
+  const row = budget.rows.find(row => row.card.id === selection)
+  const action = row?.card.action
+  const lane = row && !row.reserved && cardPreview && !troopSelection ?
+    action?.kind === 'SIGNAL' ? typeof action.signal === 'number' ? action.signal : undefined :
+      action?.kind === 'INSTRUCTION' ? undefined : row.lane : undefined
+  const preview = row && !row.reserved && cardPreview && !troopSelection ?
+    forecastCard(game, row.card, lane) : undefined
+  return { resources, budget, row, lane, preview }
+}
 
+function render(focus?: 'phase' | 'autoplay' | HTMLButtonElement) {
+  const oldPhase = app.querySelector('.game-grid')?.getAttribute('data-phase')
+  const active = focus instanceof HTMLButtonElement ? focus :
+    document.activeElement instanceof HTMLButtonElement && app.contains(document.activeElement) ? document.activeElement : undefined
+  app.dataset.screen = screen
   const state = displayed()
-  if (!state) {
-    app.innerHTML = `<section class="panel history-panel"><h2>Saved match unavailable</h2>
-      <p class="storage-notice" role="status"></p><button class="primary" data-action="new">New P2.1 Game</button></section>`
-    report(notice)
+  const status = document.querySelector('#match-status')!
+  if (screen === 'history' || !state) {
+    status.replaceChildren()
+    if (screen === 'history') renderHistory()
+    else {
+      app.innerHTML = `<section class="panel history-panel"><h2>Saved match unavailable</h2>
+        <p class="storage-notice" role="status"></p><button class="primary" data-action="new">New P2.2 Game</button></section>`
+      report(notice)
+    }
     return
   }
   const { session, game, view, index, replaying, events } = state
   const player = nextPlayer(game)
-  const privateOwner = !replaying && player === viewer && session.draft?.owner === viewer ? viewer : undefined
-  const privateHand = privateOwner ? game.players[privateOwner].hand.map(id => game.cardRegistry[id]) : undefined
-  const draft = privateOwner && session.draft
-  const selected = draft && analyzeProgram(draft.cards.map(id => game.cardRegistry[id]), game.players[draft.owner].resources)
-    .rows.find(row => row.card.id === selection)
-  const selectedUnit = view.board.find(({ token }) => token.id === troopSelection)
-  const lane = selected && selected.card.action.kind === 'SIGNAL' && selected.card.action.signal !== 'END' ?
-    selected.card.action.signal : selected ? selected.lane : undefined
-  const preview = selected && !selected.reserved && cardPreview && !troopSelection ? forecastCard(game, selected.card, lane) : undefined
+  const draft = !replaying && player === viewer && session.draft?.owner === viewer && viewer ? session.draft : undefined
+  const context = draft && programContext(game, draft)
+  const phase = draft ? 'programming' : player && !replaying ? 'handoff' : 'resolution'
+  const selectedUnit = view.board.find(({ token }) => token.id === (troopSelection || hoveredTroop))
+  const preview = context?.preview
+  const diagnostic = preview && 'reason' in preview ? forecastDiagnostic(preview, view) : undefined
   const forecast = selectedUnit ? forecastTroop(game, selectedUnit.token, selectedUnit.cell) :
     preview && 'forecast' in preview ? preview.forecast : undefined
   const undoable = !replaying && !!session.undoOwner
-  const playback = !player || replaying ? playbackControls(index, session.frames.length, playing, speed,
-    screen === 'replay', [...new Set(session.frames.map(frame => frame.turn))], game.turn, game.phase === 'FINISHED') : undefined
-  const showRanks = view.phase === 'RESOLUTION' || view.phase === 'FINISHED'
-  app.innerHTML = `${scoreboard(view, Boolean(player))}
-    <p class="storage-notice" role="status" hidden></p>
-    ${screen === 'replay' ? '<div class="history-toolbar"><button data-action="history">← Match History</button><button data-action="return-live">Return to game</button></div>' : ''}
-    ${screen === 'game' && cursor !== undefined ? '<p class="playback-status" role="status">Reviewing a historical beat. The live game is paused.</p>' : ''}
-    <div class="game-grid ${privateHand ? 'programming' : ''}">
-      ${board(view, { events, perspective, forecast, lane, highlighted: troopSelection, showRanks, canRotate: !privateOwner && (!player || replaying) })}
-      <div class="command-column">
-        ${privateOwner && privateHand && draft ?
-          program(privateOwner, privateHand, draft.cards, selection, game.players[privateOwner].resources,
-            expanded.has('ai-playtest'), preview && 'reason' in preview ? forecastDiagnostic(preview, view) : undefined) :
-          sharedPanel(view, player, events, { undo: undoable, history: replaying, playback, concealed: undoable })}
-        ${showRanks ? activationSchedule(view, events, troopSelection) : ''}
-        ${game.result && screen === 'game' ? '<button data-action="history" data-testid="export-match">Match statistics &amp; export</button>' : ''}
-        ${logsAndZones(view, expanded)}
-      </div>
-    </div>`
-  report(notice)
-  if (draftInput !== undefined && app.querySelector('#order-ids')) app.querySelector<HTMLTextAreaElement>('#order-ids')!.value = draftInput
-  const stack = app.querySelector('.stack')
-  if (stack) stack.scrollTop = stackScroll
-  if (focus === 'phase') {
-    app.querySelector<HTMLElement>('#phase-title')?.focus({ preventScroll: true })
-    if (app.getBoundingClientRect().top < 0) app.scrollIntoView({ block: 'start' })
-  } else {
-    const original = focus === 'autoplay' ? active : focus ?? active
-    if (original) {
-      const equivalent = [...app.querySelectorAll<HTMLButtonElement>('button[data-action]')].find(button =>
-        !button.disabled && button.dataset.action === original.dataset.action && button.dataset.value === original.dataset.value)
-      equivalent?.focus({ preventScroll: true })
-    }
-    if (focus instanceof HTMLButtonElement && ['up', 'down', 'queue'].includes(focus.dataset.action ?? '')) {
-      app.querySelector('.order-card[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' })
-    }
+  const heading = view.result ? 'Match complete' : phase === 'programming' ? 'Programming' :
+    phase === 'handoff' ? 'Private handoff' : replaying ? 'Replay' :
+    view.phase === 'RESOLUTION' ? 'Auto movement' : 'Reveal orders'
+  const score = elementFrom(scoreboard(view, heading, draft?.owner))
+  if (!status.firstElementChild?.isEqualNode(score)) status.replaceChildren(score)
+  let grid = app.querySelector<HTMLElement>('.game-grid')
+  if (!grid) {
+    app.innerHTML = '<p class="storage-notice" role="status" hidden></p><div class="game-grid"><div class="command-column"></div></div>'
+    grid = app.querySelector<HTMLElement>('.game-grid')!
   }
-  if (viewport) {
-    const newBoard = app.querySelector('.board-wrap')?.getBoundingClientRect()
-    // Preserve the player's current reading position; anchor a visible board across rerenders.
-    window.scrollTo(viewport.x, boardTop !== undefined && newBoard ?
-      window.scrollY + newBoard.top - boardTop : viewport.y)
+
+  grid.dataset.phase = phase
+  const battlefield = elementFrom(board(view, { events, perspective, forecast, lane: context?.lane,
+    highlighted: selectedUnit?.token.id, diagnostic, invalid: preview && 'reason' in preview ? preview.movement : undefined,
+    cityTarget: preview && 'kind' in preview && preview.kind === 'CONSTRUCT' && context?.lane && draft ?
+      slotKey(draft.owner, context.lane) : undefined,
+    global: preview && 'kind' in preview && preview.kind === 'DRAW',
+    showRanks: view.phase === 'RESOLUTION' || view.phase === 'FINISHED', canRotate: true }))
+  const previousBoard = grid.querySelector<HTMLElement>('.board-panel')
+  if (previousBoard) updateBattlefield(previousBoard, battlefield)
+  else grid.prepend(battlefield)
+
+  const column = grid.querySelector<HTMLElement>('.command-column')!
+  const panel = elementFrom(draft && context ? program(draft.owner, context.budget, selection, context.resources) :
+    phase === 'handoff' && player ? handoffPanel(player, undoable) :
+    resolutionPanel(view, events, { index, frames: session.frames.length, playing, undo: undoable,
+      history: replaying, replay: screen === 'replay' }))
+  const previousPanel = column.firstElementChild as HTMLElement | null
+  if (previousPanel?.className !== panel.className) column.replaceChildren(panel)
+  else if (draft) updateOrders(previousPanel, panel)
+  else updatePanel(previousPanel, panel)
+  layout.apply()
+  restoreStackScroll()
+  report(notice)
+
+  if ((focus === 'phase' || oldPhase !== phase) && !dialog.open) {
+    app.querySelector<HTMLElement>('#phase-title')?.focus({ preventScroll: true })
+  } else if (active && !active.isConnected) {
+    const equivalent = [...app.querySelectorAll<HTMLButtonElement>('button[data-action]')].find(button =>
+      !button.disabled && (button.dataset.action === active.dataset.action && button.dataset.value === active.dataset.value ||
+        active.dataset.testid && button.dataset.testid === active.dataset.testid))
+    const fallback = app.querySelector<HTMLElement>('#phase-title')
+    const target = equivalent ?? fallback
+    target?.focus({ preventScroll: true })
+  }
+  if (focus instanceof HTMLButtonElement && ['up', 'down', 'queue'].includes(focus.dataset.action ?? '')) {
+    revealSelectedRow()
+    if (!app.contains(document.activeElement)) app.querySelector<HTMLButtonElement>('.order-card[aria-pressed="true"]')?.focus({ preventScroll: true })
   }
   if ((focus === 'phase' || focus === 'autoplay') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) animatePaths(events)
+}
+
+function restoreStackScroll() {
+  const stack = app.querySelector('.stack')
+  if (!stack?.clientHeight || restoreOrdersScroll === undefined) return
+  stack.scrollTop = restoreOrdersScroll
+  restoreOrdersScroll = undefined
+}
+
+function revealSelectedRow() {
+  const stack = app.querySelector('.stack')
+  const row = stack?.querySelector('.order-card[aria-pressed="true"]')
+  if (!stack || !row) return
+  const list = stack.getBoundingClientRect()
+  const item = row.getBoundingClientRect()
+  if (item.top < list.top) stack.scrollTop -= list.top - item.top
+  if (item.bottom > list.bottom) stack.scrollTop += item.bottom - list.bottom
 }
 
 function animatePaths(events: ViewEvent[]) {
@@ -229,9 +297,11 @@ function updateDraft(cards: string[], selectedId: string, focus?: HTMLButtonElem
   current = { ...current, draft: { owner: viewer, cards } }
   selection = selectedId
   troopSelection = ''
+  hoveredTroop = ''
   cardPreview = true
   save()
   render(focus)
+  rememberPrivateView()
 }
 
 const cancelDrag = enableReordering(app, (id, destination) => {
@@ -239,10 +309,20 @@ const cancelDrag = enableReordering(app, (id, destination) => {
   updateDraft(reorder(current.draft.cards, current.draft.cards.indexOf(id), destination), id)
 })
 
+const layout = ordersLayout(app, cancelDrag)
+
+function chooseView(mode: OrderView, focus?: string) {
+  rememberPrivateView()
+  layout.select(mode)
+  restoreStackScroll()
+  if (focus) app.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true })
+}
+
 function displayDialog(content: string) {
   dialogContent.innerHTML = content
   dialog.returnValue = ''
-  dialog.showModal()
+  if (!dialog.open) dialog.showModal()
+  dialogContent.querySelector<HTMLElement>('[autofocus], #dialog-title')?.focus({ preventScroll: true })
 }
 
 function turnPlayback() {
@@ -250,12 +330,12 @@ function turnPlayback() {
   if (!playing) return
   playbackTimer = window.setTimeout(() => {
     if (sync()) return
-    nextBeat(true)
+    nextBeat()
     if (playing) turnPlayback()
   }, 850 / speed)
 }
 
-function nextBeat(autoplay = false) {
+function nextBeat() {
   const session = screen === 'replay' ? inspected : current
   if (!session) return
   const last = session.frames.length - 1
@@ -271,7 +351,8 @@ function nextBeat(autoplay = false) {
     if (nextPlayer(current.game) || current.game.result) stopPlayback()
   } else stopPlayback()
   troopSelection = ''
-  render(autoplay ? 'autoplay' : 'phase')
+  hoveredTroop = ''
+  render('autoplay')
 }
 
 function goToTurn(offset: number, direct?: number) {
@@ -289,6 +370,7 @@ function goToTurn(offset: number, direct?: number) {
 
 async function openHistory(preferred = current?.match.id) {
   stopPlayback()
+  rememberPrivateView()
   conceal()
   screen = 'history'
   cursor = undefined
@@ -385,6 +467,7 @@ async function changeMatch(session: Session) {
   screen = 'game'
   cursor = undefined
   perspective = 'WEST'
+  clearPrivateView()
   notice = ''
   conceal()
   save()
@@ -409,14 +492,76 @@ async function copyState() {
 }
 
 dialog.addEventListener('close', async () => {
-  if (dialog.returnValue !== 'new' || busy) return
+  if (!['new', 'reset'].includes(dialog.returnValue) || busy) return
   busy = true
-  try { await changeMatch(newSession(randomSeed())) }
+  try { await changeMatch(newSession(dialog.returnValue === 'reset' && current ? current.game.seed : randomSeed())) }
   finally { busy = false }
 })
 
 async function handleButton(button: HTMLButtonElement) {
   const { action, value } = button.dataset
+  if (action === 'menu') {
+    cancelDrag()
+    displayDialog(gameMenu(Boolean(viewer && current?.draft?.owner === viewer), Boolean(current), screen === 'replay', screen !== 'history' && Boolean(current)))
+    return
+  }
+  if (action === 'view' && (value === 'board' || value === 'split' || value === 'orders')) return chooseView(value)
+  if (action === 'inspect-board') {
+    troopSelection = ''
+    hoveredTroop = ''
+    cardPreview = true
+    render()
+    return chooseView('board', '[data-testid="view-board"]')
+  }
+  if (action === 'ai' && viewer && current?.draft?.owner === viewer) {
+    displayDialog(aiPanel())
+    return
+  }
+  if (action === 'reference') {
+    displayDialog(dialogPage('Card reference', `<dl class="card-reference">${Object.entries(ACTIONS).map(([name, action]) =>
+      `<dt>${name}</dt><dd>${meta({ name: name as keyof typeof ACTIONS, action, owner: 'WEST', id: '' })}</dd>`).join('')}</dl>`))
+    return
+  }
+  if (action === 'events' || action === 'activation' || action === 'zones' || action === 'timeline' || action === 'card-details') {
+    const shown = displayed()
+    if (!shown) return
+    const { view, events, game, index, session, replaying } = shown
+    if (action === 'events' || action === 'activation' || action === 'timeline') {
+      if (playing) { stopPlayback(); render() }
+    }
+    if (action === 'events') displayDialog(dialogPage('Event history', eventHistory(view, events)))
+    if (action === 'activation') displayDialog(dialogPage('Activation schedule', activationSchedule(view, events, troopSelection)))
+    if (action === 'zones') displayDialog(dialogPage('Player information', zones(view)))
+    if (action === 'timeline') displayDialog(dialogPage('Playback settings', timelineControls(index, speed, screen === 'replay',
+      [...new Set(session.frames.map(frame => frame.turn))], game.turn)))
+    if (action === 'card-details' && !replaying && viewer && session.draft?.owner === viewer) {
+      const { row } = programContext(game, session.draft)
+      if (!row) return
+      const { card, lane, reserved } = row
+      const projection = reserved ? undefined : forecastCard(game, card, lane)
+      const arrival = projection && 'forecast' in projection && projection.forecast?.destination
+      const details = arrival ? `Projected arrival (${arrival.x}, ${arrival.y}).` :
+        projection && 'reason' in projection ? forecastDiagnostic(projection, view) : ''
+      const text = reserved ? 'Reserved below END for a later turn.' :
+        card.action.kind === 'SIGNAL' ? card.action.signal === 'END' ? 'Stops revelation. The cards below are reserved.' :
+          `Targets Lane ${card.action.signal} until another Signal.` :
+          card.action.kind === 'INSTRUCTION' ? 'Draw one Action for a future turn.' :
+          lane ? `Effective target L${lane}.` : 'This Action requires a lane Signal.'
+      displayDialog(dialogPage(card.name, `<p>${meta(card)}</p><p>${text} ${details}</p>
+        ${projection && 'forecast' in projection ? '<p class="muted">Opposing Actions and earlier plays can change this forecast.</p>' : ''}
+        ${reserved ? '' : '<button type="button" data-action="show-card-preview">Show on board</button>'}`))
+    }
+    return
+  }
+  if (action === 'show-card-preview') {
+    dialog.close()
+    troopSelection = ''
+    hoveredTroop = ''
+    cardPreview = true
+    render()
+    if (app.dataset.view === 'orders') chooseView('board', '[data-testid="view-board"]')
+    return
+  }
   if (action === 'rules') {
     displayDialog(`<h2 id="dialog-title">How to play</h2><ol class="rules-list">
       <li>Place a lane Signal before a Deploy, Command or Construct. Draw Card is global. END conceals the rest of your draft.</li>
@@ -429,15 +574,16 @@ async function handleButton(button: HTMLButtonElement) {
       <button class="primary" value="close">Close</button>`)
     return
   }
-  if (action === 'new') {
-    displayDialog(`<h2 id="dialog-title">Start a new P2.1 game?</h2>
+  if (action === 'new' || action === 'reset') {
+    displayDialog(`<h2 id="dialog-title">${action === 'reset' ? 'Restart with the same shuffle?' : 'Start a new P2.2 game?'}</h2>
       <p class="muted">The current match will be saved in Match History.</p>
-      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button class="primary" value="new">New P2.1 Game</button></div>`)
+      <div class="dialog-actions"><button value="cancel" autofocus>Cancel</button><button class="primary" value="${action}">${action === 'reset' ? 'Reset match' : 'New P2.2 Game'}</button></div>`)
     return
   }
   if (action === 'history') return openHistory(screen === 'replay' ? inspectedKey : current?.match.id)
   if (action === 'copy') return copyState()
   if (action === 'return-live') {
+    if (dialog.open) dialog.close()
     stopPlayback()
     screen = 'game'
     cursor = undefined
@@ -466,16 +612,20 @@ async function handleButton(button: HTMLButtonElement) {
     return changeMatch(resume(inspected))
   }
   if (action === 'export' && inspected && (value === 'json' || value === 'csv' || value === 'md')) return download(inspected, value)
-  if (action === 'first') { stopPlayback(); cursor = 0; troopSelection = ''; return render('phase') }
-  if (action === 'previous-turn') return goToTurn(-1)
-  if (action === 'next-turn') return goToTurn(1)
+  if (action === 'first') { dialog.close(); stopPlayback(); cursor = 0; troopSelection = ''; return render('phase') }
+  if (action === 'previous-turn') { dialog.close(); return goToTurn(-1) }
+  if (action === 'next-turn') { dialog.close(); return goToTurn(1) }
   if (action === 'rotate') { perspective = opponent(perspective); return render(button) }
   if (action === 'troop' || action === 'rank-token') {
+    const fromDrawer = action === 'rank-token'
+    if (fromDrawer) dialog.close()
+    hoveredTroop = ''
     troopSelection = troopSelection === value ? '' : value ?? ''
     cardPreview = false
+    rememberPrivateView()
     return render(button)
   }
-  if (action === 'dismiss-preview') { troopSelection = ''; cardPreview = false; return render() }
+  if (action === 'dismiss-preview') { troopSelection = ''; hoveredTroop = ''; cardPreview = false; rememberPrivateView(); return render() }
   if (action === 'play') {
     if (playing) stopPlayback()
     else { playing = true; turnPlayback() }
@@ -488,9 +638,10 @@ async function handleButton(button: HTMLButtonElement) {
     stopPlayback()
     cursor = Math.max(0, shown.index - 1)
     troopSelection = ''
-    return render('phase')
+    hoveredTroop = ''
+    return render(button)
   }
-  if (action === 'latest') { stopPlayback(); cursor = undefined; troopSelection = ''; return render('phase') }
+  if (action === 'latest') { stopPlayback(); cursor = undefined; troopSelection = ''; hoveredTroop = ''; return render('phase') }
   if (!current || screen !== 'game') return
   if (action === 'unlock') {
     const player = nextPlayer(current.game)
@@ -512,10 +663,14 @@ async function handleButton(button: HTMLButtonElement) {
   if (action === 'select' && value && cards.includes(value)) {
     selection = value
     troopSelection = ''
+    hoveredTroop = ''
     cardPreview = true
+    rememberPrivateView()
     return render(button)
   }
   if (action === 'commit') {
+    clearPrivateView()
+    restoreOrdersScroll = undefined
     current = commit(current, viewer, cards)
     conceal()
     save()
@@ -528,16 +683,16 @@ async function handleButton(button: HTMLButtonElement) {
     if (index > end) updateDraft(reorder(cards, index, end), selection, button)
   }
   if (action === 'apply-ids') {
-    const input = app.querySelector<HTMLTextAreaElement>('#order-ids')!
+    const input = dialogContent.querySelector<HTMLTextAreaElement>('#order-ids')!
     try {
       const list = input.value.trim()
       if (list.length > 500) throw new Error('The draft is too long')
       const ids: unknown = list.startsWith('[') ? JSON.parse(list) : list.split(/[,\s]+/)
       if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw new Error('Expected a list of card IDs')
       updateDraft(ids, ids[0], button)
-      app.querySelector('#ai-error')!.textContent = 'Draft updated. Review the stack before committing.'
+      dialogContent.querySelector('#ai-error')!.textContent = 'Draft updated. Review the stack before committing.'
     } catch {
-      app.querySelector('#ai-error')!.textContent = 'Include each card ID in your hand exactly once.'
+      dialogContent.querySelector('#ai-error')!.textContent = 'Include each card ID in your hand exactly once.'
     }
   }
 }
@@ -545,6 +700,7 @@ async function handleButton(button: HTMLButtonElement) {
 document.addEventListener('click', async event => {
   const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]')
   if (!button || button.disabled || busy || sync()) return
+  event.preventDefault()
   if (button.dataset.action === 'resume-match' || button.dataset.action === 'history') busy = true
   try { await handleButton(button) }
   catch { report('That operation could not be completed. The current match has been kept.') }
@@ -552,18 +708,22 @@ document.addEventListener('click', async event => {
 })
 
 app.addEventListener('pointerover', event => {
-  if (event.pointerType !== 'mouse' || event.buttons) return
-  const item = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-action="troop"], [data-action="rank-token"]')
-  if (item?.dataset.value && troopSelection !== item.dataset.value) {
-    troopSelection = item.dataset.value
+  if (event.pointerType !== 'mouse' || event.buttons || troopSelection) return
+  const item = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-action="troop"]')
+  if (item?.dataset.value && hoveredTroop !== item.dataset.value) {
+    hoveredTroop = item.dataset.value
     render()
   }
 })
 
-app.addEventListener('change', async event => {
+app.addEventListener('scroll', event => {
+  if (event.target instanceof Element && event.target.matches('.stack')) rememberPrivateView()
+}, true)
+
+document.addEventListener('change', async event => {
   const target = event.target as HTMLInputElement | HTMLSelectElement
   if (target instanceof HTMLSelectElement) {
-    if (target.dataset.action === 'jump-turn') goToTurn(0, Number(target.value))
+    if (target.dataset.action === 'jump-turn') { dialog.close(); goToTurn(0, Number(target.value)) }
     if (target.dataset.action === 'speed') { speed = Number(target.value); turnPlayback() }
     return
   }
@@ -585,6 +745,7 @@ app.addEventListener('change', async event => {
 })
 
 function background() {
+  rememberPrivateView()
   stopPlayback()
   conceal()
   render()

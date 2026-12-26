@@ -2,14 +2,18 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page, TestInfo } from '@playwright/test'
-import { SAVE_KEY, serialize } from '../src/p21/session'
-import { siege21 } from '../tests/p21-fixtures'
+import { newSession, restore, SAVE_KEY, serialize } from '../src/p21/session'
+import { siege21, stocked21 } from '../tests/p21-fixtures'
 
 const title = (page: Page) => page.locator('#phase-title')
 const stack = (page: Page) => page.getByRole('list', { name: 'Order stack' })
 const control = (page: Page, action: string) => page.locator(`#app [data-action="${action}"]`).first()
 const board = (page: Page) => page.locator('.board-wrap')
-const header = (page: Page, action: string) => page.locator(`.masthead [data-action="${action}"]`)
+const drawer = (page: Page, action: string) => page.locator(`dialog [data-action="${action}"]`)
+async function menu(page: Page, action: string) {
+  await page.getByTestId('open-game-menu').click()
+  await drawer(page, action).click()
+}
 
 // Playwright WebKit exposes native taps but no multi-step mobile touch driver.
 function webkitTouch(target: Locator, type: string, x: number, y: number) {
@@ -61,13 +65,17 @@ async function stackIds(page: Page) {
   return stack(page).locator('[data-card-id]').evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.cardId!))
 }
 
+test.beforeEach(async ({ page }, info) => {
+  if (info.project.name.includes('iphone')) await page.setViewportSize({ width: 390, height: 844 })
+})
+
 test('private drafts, orientation, overplaying, drag, undo locks and historical reveal', async ({ page }, info) => {
   test.setTimeout(75_000)
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.goto('./')
-  await expect(page).toHaveTitle(/P2\.1/)
+  await expect(page).toHaveTitle(/P2\.2/)
   await expect(board(page).locator('.cell')).toHaveCount(48)
   await expect(page.getByTestId('cell-x6-y8')).toBeVisible()
   await unlock(page, 'West')
@@ -130,21 +138,23 @@ test('private drafts, orientation, overplaying, drag, undo locks and historical 
   await expect(page.getByRole('img', { name: /Up West, right South/ })).toBeVisible()
   await expect(board(page).locator('.cell').first()).toHaveAttribute('data-testid', 'cell-x1-y1')
   await shot(page, info, '02-rotated-east-perspective')
-  await header(page, 'copy').click()
+  await menu(page, 'copy')
   const state = JSON.parse(await page.getByRole('textbox', { name: 'Observable game state' }).inputValue())
   expect(state.currentPlayer).toBe('EAST')
   expect(state.availableCards).toHaveLength(8)
   expect(JSON.stringify(state)).not.toMatch(/WEST-A[5-9]|drawPile|"seed"/)
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
-  await page.getByText('AI Playtest Mode', { exact: true }).click()
+  await menu(page, 'ai')
   await page.locator('#order-ids').fill('WEST-A1')
-  await control(page, 'apply-ids').click()
+  await drawer(page, 'apply-ids').click()
   await expect(page.locator('#ai-error')).toContainText('exactly once')
   saved = await stackIds(page)
   await page.locator('#order-ids').fill(JSON.stringify(saved))
-  await control(page, 'apply-ids').click()
+  await drawer(page, 'apply-ids').click()
   await expect(page.locator('#ai-error')).toContainText('Draft updated')
+  await page.keyboard.press('Escape')
   await page.getByTestId('commit-orders').click()
+  await expect(page.locator('#order-ids')).toHaveCount(0)
   await page.getByTestId('edit-orders').click()
   expect(await stackIds(page)).toEqual(saved)
   await page.getByTestId('commit-orders').click()
@@ -171,19 +181,23 @@ test('private drafts, orientation, overplaying, drag, undo locks and historical 
   await control(page, 'latest').click()
   await expect(page.locator('.effects')).toContainText('insufficient Resources')
   await page.getByTestId('reveal-next-beat').click()
+  await control(page, 'activation').click()
   await expect(page.getByRole('region', { name: 'Automatic activation order' })).toContainText('Infantry')
   await expect(page.getByRole('region', { name: 'Automatic activation order' })).toContainText('Pending')
   await shot(page, info, '04-activation-order')
+  await page.keyboard.press('Escape')
   await page.getByTestId('resolve-next-activation').click()
   await expect(unit).toHaveAccessibleName(/Power 2, column 1, row 2/)
   await page.reload()
   await expect(unit).toHaveAccessibleName(/Power 2, column 1, row 2/)
+  await control(page, 'activation').click()
   await expect(page.getByRole('region', { name: 'Automatic activation order' })).toContainText('Active')
+  await page.keyboard.press('Escape')
   await assertFits(page)
   expect(errors).toEqual([])
 })
 
-test('live autoplay keeps the board in view between beats', async ({ page }, info) => {
+test('live autoplay keeps the board in view between beats', async ({ page }) => {
   await page.goto('./')
   await program(page, 'West', ['signal-lane-1', 'card-WEST-A7', 'card-draw-instruction'])
   await program(page, 'East')
@@ -191,13 +205,12 @@ test('live autoplay keeps the board in view between beats', async ({ page }, inf
 
   await page.clock.install()
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await board(page).evaluate(element => element.scrollIntoView({ block: 'center' }))
   const viewport = () => board(page).evaluate(element => {
     const { top, bottom } = element.getBoundingClientRect()
     return { top, bottom, scroll: window.scrollY, height: window.innerHeight }
   })
   const before = await viewport()
-  if (info.project.name.includes('iphone')) expect(before.scroll).toBeGreaterThan(0)
+  expect(before.scroll).toBe(0)
   expect(before.top).toBeLessThan(before.height)
   expect(before.bottom).toBeGreaterThan(0)
 
@@ -207,15 +220,17 @@ test('live autoplay keeps the board in view between beats', async ({ page }, inf
     const after = await viewport()
     expect(after.top).toBeLessThan(after.height)
     expect(after.bottom).toBeGreaterThan(0)
-    if (before.scroll > 0) {
-      expect(after.scroll).toBeGreaterThan(0)
-      expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(8)
-    }
+    expect(after.scroll).toBe(0)
+    expect(Math.abs(after.top - before.top), phase).toBeLessThanOrEqual(1)
+    expect(Math.abs(after.bottom - before.bottom), phase).toBeLessThanOrEqual(1)
   }
 })
 
 test('a complete match reaches victory, exports all formats and imports read-only replay', async ({ page }, info) => {
   test.setTimeout(100_000)
+  await page.addInitScript(({ key, saved }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, saved)
+  }, { key: SAVE_KEY, saved: serialize(newSession(42)) })
   await page.goto('./')
   for (let turn = 1; turn <= 9; turn++) {
     await program(page, 'West', turn <= 3 ? [`signal-lane-${turn}`, 'card-WEST-A7'] : [])
@@ -243,18 +258,24 @@ test('a complete match reaches victory, exports all formats and imports read-onl
     if (label === 'Export JSON') jsonPath = (await file.path())!
   }
   const oldMatch = await page.evaluate(key => localStorage.getItem(key), SAVE_KEY)
+  expect(restore(oldMatch!).game).toEqual(siege21('victory').game)
   await page.getByTestId('import-match').setInputFiles({ name: 'match.json', mimeType: 'application/json',
     buffer: await (await import('node:fs/promises')).readFile(jsonPath) })
   await expect(page.getByRole('status')).toHaveText('Imported match ready for read-only replay.')
   await page.getByTestId('open-replay').click()
   await expect(title(page)).toHaveText(/Turn 1/)
+  await control(page, 'timeline').click()
   await page.getByLabel('Jump to turn').selectOption('7')
+  await control(page, 'timeline').click()
   await page.getByRole('button', { name: 'Next turn', exact: true }).click()
   await expect(title(page)).toHaveText(/Turn 8/)
+  await control(page, 'timeline').click()
   await page.getByRole('button', { name: 'Previous turn', exact: true }).click()
   await expect(title(page)).toHaveText(/Turn 7/)
   await page.getByTestId('reveal-next-beat').click()
+  await control(page, 'timeline').click()
   await page.getByLabel('Speed').selectOption('2')
+  await page.keyboard.press('Escape')
   await page.clock.install()
   await page.getByRole('button', { name: 'Play', exact: true }).click()
   await page.clock.runFor(500)
@@ -277,9 +298,10 @@ test('seeded final defense cancels both hits and continues with both Cities', as
   await page.getByTestId('resolve-next-activation').click()
   await expect(page.getByText('Mutual final defense. Both Cities survive.', { exact: true })).toBeVisible()
   await expect(page.locator('.city-slot.defended')).toHaveCount(2)
-  await page.locator('#event-log summary').click()
+  await page.getByTestId('open-event-history').click()
   await expect(page.locator('#event-log')).toContainText('both attackers go Out of Commission')
   await shot(page, info, '05-combat-and-mutual-defense')
+  await page.keyboard.press('Escape')
   await page.getByTestId('reveal-previous-beat').click()
   await expect(page.locator('.city-slot.defended')).toHaveCount(0)
   await page.getByTestId('reveal-next-beat').click()
@@ -300,10 +322,10 @@ test('can archive, resume, reject invalid imports, and preserve sibling version 
   await expect(tabs).toHaveTitle(/P2\.0/)
   await page.bringToFront()
   await tabs.close()
-  await header(page, 'new').click()
-  await page.getByRole('dialog').getByRole('button', { name: 'New P2.1 Game' }).click()
+  await menu(page, 'new')
+  await page.getByRole('dialog').getByRole('button', { name: 'New P2.2 Game' }).click()
   await expect(title(page)).toHaveText('Pass to West')
-  await header(page, 'history').click()
+  await menu(page, 'history')
   await expect(page.locator('.history-list')).toContainText('Abandoned')
   await page.locator('.history-list article').filter({ hasText: 'Abandoned' }).getByRole('button').click()
   await page.getByTestId('import-match').setInputFiles({ name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
@@ -315,6 +337,9 @@ test('can archive, resume, reject invalid imports, and preserve sibling version 
 })
 
 test('card body scrolling and cancelled drag leave the draft intact', async ({ page }, info) => {
+  await page.addInitScript(({ key, saved }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, saved)
+  }, { key: SAVE_KEY, saved: serialize(stocked21(18)) })
   await page.goto('./')
   await unlock(page, 'West')
   const before = await stackIds(page)

@@ -28,6 +28,8 @@ export function describeEvents(view: View, events: ViewEvent[]): string[] {
       case 'STAGE': return `${side(event.owner)} staged ${cards.get(event.cardId)?.name ?? 'Action'} · returns turn ${event.returnTurn}`
       case 'CONSTRUCT': return `Oil Rig constructed · ${event.slot.replace(':', ' L')}`
       case 'DEPLOY': return `${token(event.tokenId)} deployed`
+      case 'ACTIVATE': return `Rank ${event.rank} · ${token(event.tokenId)} activated`
+      case 'ACTIVATE_SKIPPED': return `Rank ${event.rank} · ${token(event.tokenId)} skipped`
       case 'MOVE': return `${token(event.tokenId)} moved to (${event.destination.x}, ${event.destination.y})`
       case 'CLASH': return `Clash · ${event.tokenIds.map((id, index) => `${token(id)} P${event.powers[index]}`).join(' vs ')}`
       case 'SURPRISE': return `Surprise · ${token(event.attacker)} P${event.attackerPower} attacked ${token(event.defender)} P${event.defenderPower}${event.destroyed.length === 2 ? ' · both destroyed' : ''}`
