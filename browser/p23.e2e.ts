@@ -25,7 +25,7 @@ async function open(page: Page, session: Session, legacy = false) {
   await page.addInitScript(({ key, value }) => {
     if (localStorage.getItem(key) === null) localStorage.setItem(key, value)
   }, { key: legacy ? LEGACY_SAVE_KEY : SAVE_KEY, value: serialize(session) })
-  await page.goto(process.env.FULLSCALE_PRODUCTION_URL ?? './')
+  await page.goto('./')
   await expect(page.locator('.identity')).toContainText('P2.3')
 }
 
