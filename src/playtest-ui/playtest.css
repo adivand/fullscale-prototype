@@ -443,6 +443,11 @@ textarea { width: 100%; resize: vertical; font: .75rem var(--mono); }
     border-radius: 6px;
   }
   .game-shell .game-grid:not([data-phase=programming]) .forecast-caption:has(button) { display: flex; }
+  .game-shell .resolution {
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+    align-content: stretch;
+  }
+  .game-shell .resolution .pair { min-height: 0; overflow: auto; }
   .game-shell .resolution .effects { min-height: 1.25em; max-height: 1.25em; }
   .game-shell .resolution .pair > div {
     display: grid;
@@ -457,6 +462,6 @@ textarea { width: 100%; resize: vertical; font: .75rem var(--mono); }
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .game-shell .resolution-tools button[data-action=history] { grid-column: 1 / -1; }
+  .game-shell .resolution-tools button[data-action=history] { display: none; }
   .game-shell .resolution-heading { min-height: 1.25rem; }
 }

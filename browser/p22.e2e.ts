@@ -28,14 +28,15 @@ async function fits(page: Page, selectors: string[]) {
       const element = document.querySelector(selector)!
       const rect = element.getBoundingClientRect()
       const clip = element.closest('.board-panel, .operations')?.getBoundingClientRect()
-      return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth &&
+      const visible = rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth &&
         rect.top >= 0 && rect.bottom <= innerHeight && (!clip ||
           (rect.top >= clip.top && rect.bottom <= clip.bottom + 1))
+      return visible ? null : { selector, bounds: rect.toJSON(), clip: clip?.toJSON() }
     }),
   }), selectors)
   expect(dimensions.document).toEqual(dimensions.window)
   expect(dimensions.scroll).toEqual([0, 0])
-  expect(selectors.filter((_, index) => !dimensions.fits[index]), `Clipped at ${dimensions.window.join(" × ")}`).toEqual([])
+  expect(dimensions.fits.filter(Boolean), `Clipped at ${dimensions.window.join(" × ")}`).toEqual([])
 }
 
 async function screenshot(page: Page, name: string, project: string) {
